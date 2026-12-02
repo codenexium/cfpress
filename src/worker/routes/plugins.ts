@@ -1,0 +1,378 @@
+import type { Hono } from "hono";
+import type { Context } from "hono";
+import type { AppEnv } from "../env";
+import type { PluginManifest } from "../../shared/schemas";
+import { pluginInstallSchema } from "../../shared/schemas";
+import { PLUGIN_TABLE_PREFIX } from "../../shared/constants";
+import { unzipSync } from "fflate";
+import { all, first, logActivity, now, run } from "../db/client";
+import { AppError, ok } from "../lib/response";
+import { rateLimit } from "../lib/rate-limit";
+import { assertCsrf, requestIp } from "../services/auth";
+import {
+  endpointPath,
+  getActivePlugin,
+  installPlugin,
+  pluginDataTables,
+  pluginTurnstileSecret,
+  validatePlugin,
+  verifyLicense,
+} from "../services/plugins";
+import { sendEmail } from "../services/email";
+
+function pluginView(row: {
+  id: string;
+  slug: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  manifest_json: string;
+  status: string;
+  license_status: string;
+  installed_at: number;
+  updated_at: number;
+}): Record<string, unknown> {
+  let manifest: PluginManifest | null = null;
+  try {
+    manifest = JSON.parse(row.manifest_json) as PluginManifest;
+  } catch {
+    manifest = null;
+  }
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    version: row.version,
+    author: row.author,
+    description: row.description,
+    status: row.status,
+    licenseStatus: row.license_status,
+    installedAt: new Date(row.installed_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+    manifest,
+  };
+}
+
+function tablePrefix(slug: string): string {
+  return `${PLUGIN_TABLE_PREFIX}${slug.replace(/-/g, "_")}_`;
+}
+
+function interpolate(value: string, body: Record<string, unknown>): string {
+  return value.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
+    const raw = key.split(".").reduce<unknown>((current, part) => {
+      return current && typeof current === "object" ? (current as Record<string, unknown>)[part] : "";
+    }, body);
+    return raw === undefined || raw === null ? "" : String(raw).slice(0, 10_000);
+  });
+}
+
+async function requirePluginAdmin(c: Context<AppEnv>): Promise<void> {
+  if (c.get("user")) {
+    assertCsrf(c);
+    return;
+  }
+  throw new AppError(401, "unauthorized", "Sign in to access this plugin endpoint");
+}
+
+async function runD1(
+  c: Context<AppEnv>,
+  slug: string,
+  handler: Extract<PluginManifest["endpoints"][number]["handler"], { type: "d1" }>,
+  body: Record<string, unknown>,
+): Promise<unknown> {
+  const prefix = tablePrefix(slug);
+  if (!handler.table.startsWith(prefix) || !/^[a-z][a-z0-9_]*$/.test(handler.table)) {
+    throw new AppError(400, "plugin_sql_rejected", "Invalid plugin table");
+  }
+  const where = { ...handler.where };
+  const whereKeys = Object.keys(where).filter((key) => /^[a-z][a-z0-9_]*$/.test(key));
+  const whereSql = whereKeys.length ? ` WHERE ${whereKeys.map((key) => `${key} = ?`).join(" AND ")}` : "";
+  const whereValues = whereKeys.map((key) => where[key] ?? "");
+
+  if (handler.operation === "select") {
+    const columns = handler.columns.filter((column) => /^[a-z][a-z0-9_]*$/.test(column));
+    const order = handler.orderBy ? ` ORDER BY ${handler.orderBy}` : "";
+    const rows = await all<Record<string, unknown>>(
+      c.env.DB,
+      `SELECT ${columns.length ? columns.join(", ") : "*"} FROM ${handler.table}${whereSql}${order} LIMIT ?`,
+      ...whereValues,
+      Math.min(handler.limit, 500),
+    );
+    return { rows };
+  }
+
+  if (handler.operation === "insert") {
+    const values = { ...handler.values, ...body };
+    const allowed = Object.keys(values).filter(
+      (key) =>
+        /^[a-z][a-z0-9_]*$/.test(key) &&
+        !["id", "created_at", "updated_at"].includes(key) &&
+        values[key] !== undefined,
+    );
+    if (!allowed.length) throw new AppError(400, "plugin_request", "No values supplied");
+    const result = await run(
+      c.env.DB,
+      `INSERT INTO ${handler.table} (${allowed.join(", ")}) VALUES (${allowed.map(() => "?").join(", ")})`,
+      ...allowed.map((key) => values[key]),
+    );
+    return { inserted: true, id: result.meta.last_row_id };
+  }
+
+  if (handler.operation === "update") {
+    if (!whereKeys.length) throw new AppError(400, "plugin_request", "An update requires a WHERE clause");
+    const values = { ...handler.values, ...body };
+    const keys = Object.keys(values).filter((key) => /^[a-z][a-z0-9_]*$/.test(key) && !["id", "created_at", "updated_at"].includes(key));
+    if (!keys.length) throw new AppError(400, "plugin_request", "No values supplied");
+    const result = await run(
+      c.env.DB,
+      `UPDATE ${handler.table} SET ${keys.map((key) => `${key} = ?`).join(", ")}${whereSql}`,
+      ...keys.map((key) => values[key]),
+      ...whereValues,
+    );
+    return { updated: result.meta.changes ?? 0 };
+  }
+
+  if (!whereKeys.length) throw new AppError(400, "plugin_request", "A delete requires a WHERE clause");
+  const result = await run(c.env.DB, `DELETE FROM ${handler.table}${whereSql}`, ...whereValues);
+  return { deleted: result.meta.changes ?? 0 };
+}
+
+async function verifyTurnstile(env: AppEnv["Bindings"], slug: string, token: string): Promise<void> {
+  if (!token) throw new AppError(400, "turnstile_required", "Complete the challenge before submitting");
+  const secret = await pluginTurnstileSecret(env, slug);
+  if (!secret) throw new AppError(503, "turnstile_not_configured", "Turnstile is not configured for this plugin");
+  const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ secret, response: token }).toString(),
+  });
+  const data = (await response.json().catch(() => ({}))) as { success?: boolean };
+  if (!data.success) throw new AppError(400, "turnstile_failed", "The challenge could not be verified");
+}
+
+async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): Promise<Response> {
+  const plugin = await getActivePlugin(c.env, slug);
+  if (!plugin) throw new AppError(404, "plugin_not_found", "Plugin is not active");
+  const method = c.req.method.toUpperCase();
+  const endpoint = plugin.manifest.endpoints.find(
+    (candidate) => candidate.method === method && endpointPath(candidate.path) === path,
+  );
+  if (!endpoint) throw new AppError(404, "plugin_endpoint_not_found", "Plugin endpoint not found");
+  if (endpoint.auth === "admin") await requirePluginAdmin(c);
+
+  const limit = await rateLimit(c.env, `plugin:${slug}:${requestIp(c)}`, 60, 60);
+  if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
+
+  const body = method === "GET" || method === "DELETE"
+    ? Object.fromEntries(new URL(c.req.url).searchParams)
+    : ((await c.req.json().catch(() => ({}))) as Record<string, unknown>);
+  if (endpoint.turnstile) {
+    const token = String(body["cf-turnstile-response"] ?? body.turnstileToken ?? "");
+    await verifyTurnstile(c.env, slug, token);
+  }
+
+  const handler = endpoint.handler;
+  switch (handler.type) {
+    case "d1":
+      return ok(c, await runD1(c, slug, handler, body));
+    case "kv": {
+      const key = `plugin:${slug}:${interpolate(handler.key, body)}`;
+      if (handler.operation === "get") return ok(c, { value: await c.env.KV.get(key, "json") });
+      if (handler.operation === "delete") {
+        await c.env.KV.delete(key);
+        return ok(c, { deleted: true });
+      }
+      await c.env.KV.put(key, JSON.stringify(handler.value ?? body), handler.ttl ? { expirationTtl: handler.ttl } : undefined);
+      return ok(c, { saved: true });
+    }
+    case "email": {
+      const result = await sendEmail(c.env, {
+        to: interpolate(handler.to, body),
+        subject: interpolate(handler.subject, body),
+        html: interpolate(handler.html, body),
+        kind: `plugin:${slug}`,
+      });
+      if (!result.ok) throw new AppError(502, "email_failed", result.error ?? "Email failed");
+      return ok(c, { sent: true });
+    }
+    case "webhook": {
+      const response = await fetch(interpolate(handler.url, body), {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": `CFPress-Plugin/${slug}` },
+        body: JSON.stringify({ ...handler.body, ...body, plugin: slug }),
+      });
+      return ok(c, { forwarded: true, status: response.status });
+    }
+    case "turnstile":
+      return ok(c, { success: true });
+    case "response":
+      return ok(c, handler.body);
+  }
+}
+
+export function registerPluginRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/admin/plugins", async (c) => {
+    const rows = await all<{
+      id: string;
+      slug: string;
+      name: string;
+      version: string;
+      author: string;
+      description: string;
+      manifest_json: string;
+      status: string;
+      license_status: string;
+      installed_at: number;
+      updated_at: number;
+    }>(c.env.DB, "SELECT * FROM plugins ORDER BY installed_at DESC");
+    return ok(c, { items: rows.map(pluginView) });
+  });
+
+  app.get("/api/admin/plugins/:slug", async (c) => {
+    const row = await first<{
+      id: string;
+      slug: string;
+      name: string;
+      version: string;
+      author: string;
+      description: string;
+      manifest_json: string;
+      status: string;
+      license_status: string;
+      installed_at: number;
+      updated_at: number;
+    }>(c.env.DB, "SELECT * FROM plugins WHERE slug = ?", c.req.param("slug"));
+    if (!row) throw new AppError(404, "not_found", "Plugin not found");
+    return ok(c, { plugin: pluginView(row) });
+  });
+
+  app.post("/api/admin/plugins/install", async (c) => {
+    const body = pluginInstallSchema.parse(await c.req.json());
+    const result = await installPlugin(c.env, body.manifest, {
+      licenseKey: body.licenseKey,
+      source: body.source,
+    });
+    await logActivity(c.env, {
+      actorId: c.get("user")?.id ?? null,
+      actorEmail: c.get("user")?.email ?? "system",
+      action: "plugin.install",
+      entityType: "plugin",
+      entityId: result.slug,
+      detail: { version: result.version, source: body.source },
+      ip: requestIp(c),
+    });
+    return ok(c, result, 201);
+  });
+
+  app.post("/api/admin/plugins/upload", async (c) => {
+    const contentType = c.req.header("content-type") ?? "";
+    let manifest: unknown;
+    const licenseKey = c.req.query("licenseKey") ?? "";
+    if (contentType.includes("application/zip")) {
+      const buffer = new Uint8Array(await c.req.arrayBuffer());
+      if (buffer.byteLength > 5 * 1024 * 1024) throw new AppError(413, "too_large", "Plugin package exceeds 5 MB");
+      const files = unzipSync(buffer);
+      const expandedSize = Object.values(files).reduce((total, file) => total + file.byteLength, 0);
+      if (expandedSize > 15 * 1024 * 1024) {
+        throw new AppError(413, "too_large", "The expanded plugin package exceeds 15 MB");
+      }
+      const entry = Object.entries(files).find(([name]) => name.endsWith("cfpress-plugin.json"));
+      if (!entry) throw new AppError(400, "invalid_plugin", "The archive does not contain cfpress-plugin.json");
+      try {
+        manifest = JSON.parse(new TextDecoder().decode(entry[1]));
+      } catch {
+        throw new AppError(400, "invalid_plugin", "cfpress-plugin.json is not valid JSON");
+      }
+    } else {
+      const body = (await c.req.json()) as { manifest?: unknown } & Record<string, unknown>;
+      manifest = body.manifest ?? body;
+    }
+    const result = await installPlugin(c.env, manifest, { licenseKey, source: "upload" });
+    await logActivity(c.env, {
+      actorId: c.get("user")?.id ?? null,
+      actorEmail: c.get("user")?.email ?? "system",
+      action: "plugin.upload",
+      entityType: "plugin",
+      entityId: result.slug,
+      ip: requestIp(c),
+    });
+    return ok(c, result, 201);
+  });
+
+  app.post("/api/admin/plugins/validate", async (c) => {
+    const body = (await c.req.json()) as { manifest?: unknown } & Record<string, unknown>;
+    const validated = validatePlugin(body.manifest ?? body);
+    return ok(c, {
+      valid: true,
+      slug: validated.manifest.slug,
+      tablePrefix: validated.tablePrefix,
+      statements: validated.statements.length,
+      endpoints: validated.manifest.endpoints.length,
+      shortcodes: validated.manifest.shortcodes.length,
+    });
+  });
+
+  app.patch("/api/admin/plugins/:slug/status", async (c) => {
+    const body = (await c.req.json()) as { status?: string };
+    if (body.status !== "active" && body.status !== "disabled") {
+      throw new AppError(400, "invalid_status", "Status must be active or disabled");
+    }
+    await run(c.env.DB, "UPDATE plugins SET status = ?, updated_at = ? WHERE slug = ?", body.status, now(), c.req.param("slug"));
+    return ok(c, { status: body.status });
+  });
+
+  app.post("/api/admin/plugins/:slug/license", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as { licenseKey?: string };
+    const row = await first<{ manifest_json: string }>(c.env.DB, "SELECT manifest_json FROM plugins WHERE slug = ?", c.req.param("slug"));
+    if (!row) throw new AppError(404, "not_found", "Plugin not found");
+    const manifest = JSON.parse(row.manifest_json) as PluginManifest;
+    const result = await verifyLicense(c.env, manifest, body.licenseKey ?? "");
+    await run(
+      c.env.DB,
+      "UPDATE plugins SET license_status = ?, license_checked_at = ?, updated_at = ? WHERE slug = ?",
+      result.status,
+      now(),
+      now(),
+      c.req.param("slug"),
+    );
+    if (!result.valid) throw new AppError(402, "license_invalid", "The license could not be verified");
+    return ok(c, result);
+  });
+
+  app.delete("/api/admin/plugins/:slug", async (c) => {
+    const slug = c.req.param("slug");
+    const purge = c.req.query("purge") === "true";
+    if (purge) {
+      const tables = await pluginDataTables(c.env, tablePrefix(slug));
+      for (const table of tables) {
+        if (!table.startsWith(tablePrefix(slug))) continue;
+        await c.env.DB.exec(`DROP TABLE IF EXISTS ${table}`);
+      }
+    }
+    await run(c.env.DB, "DELETE FROM plugins WHERE slug = ?", slug);
+    await logActivity(c.env, {
+      actorId: c.get("user")?.id ?? null,
+      actorEmail: c.get("user")?.email ?? "system",
+      action: "plugin.uninstall",
+      entityType: "plugin",
+      entityId: slug,
+      detail: { purged: purge },
+      ip: requestIp(c),
+    });
+    return ok(c, { deleted: true, purged: purge });
+  });
+
+  app.all("/api/plugins/:slug/*", async (c) => {
+    const url = new URL(c.req.url);
+    const prefix = `/api/plugins/${c.req.param("slug")}`;
+    const path = url.pathname.slice(prefix.length) || "/";
+    return executeEndpoint(c, c.req.param("slug"), path);
+  });
+
+  app.get("/api/admin/plugins/:slug/admin-view", async (c) => {
+    const plugin = await getActivePlugin(c.env, c.req.param("slug"));
+    if (!plugin) throw new AppError(404, "not_found", "Plugin not found or disabled");
+    return ok(c, { adminView: plugin.manifest.adminView, slug: plugin.manifest.slug });
+  });
+}

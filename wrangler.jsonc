@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cfpress",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-02",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cfpress-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "KV",
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+  // Workers AI is available on the free plan. The binding is optional at runtime.
+  "ai": {
+    "binding": "AI"
+  },
+  // Cloudflare-native email requires a custom domain onboarded to Email Service.
+  // Uncomment this binding after attaching and onboarding the domain.
+  // "send_email": [{ "name": "EMAIL" }],
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  },
+  "vars": {
+    "APP_ENV": "development",
+    "CFPRESS_VERSION": "0.1.0",
+    "SITE_DEFAULT_LOCALE": "en",
+    "MARKETPLACE_BASE_URL": "https://codenexium.com",
+    "RELEASE_BASE_URL": "https://codenexium.com"
+  }
+}

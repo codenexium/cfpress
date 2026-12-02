@@ -1,0 +1,125 @@
+export const APP_NAME = "CFPress";
+export const APP_VENDOR = "Code Nexium";
+export const APP_VERSION = "0.1.0";
+export const DEFAULT_LOCALE = "en";
+export const DEFAULT_MARKETPLACE_BASE_URL = "https://codenexium.com";
+export const LICENSE_VERIFY_PATH = "/api/v1/licenses/verify";
+export const DEFAULT_RELEASE_BASE_URL = "https://codenexium.com";
+
+export const SESSION_COOKIE = "cfpress_session";
+export const CSRF_COOKIE = "cfpress_csrf";
+export const CSRF_HEADER = "x-cfpress-csrf";
+export const SESSION_PREFIX = "session:";
+export const MEDIA_PREFIX = "media:";
+export const HTML_PREFIX = "html:";
+export const PREVIEW_PREFIX = "preview:";
+export const PLUGIN_ASSET_PREFIX = "plugin-asset:";
+
+export const RESERVED_PATHS = new Set([
+  "/admin",
+  "/admin/",
+  "/api",
+  "/api/",
+  "/media",
+  "/media/",
+  "/_cfpress",
+  "/_cfpress/",
+  "/sitemap.xml",
+  "/robots.txt",
+  "/rss.xml",
+  "/feed.xml",
+  "/favicon.ico",
+]);
+
+export const RESERVED_SLUGS = new Set([
+  "admin",
+  "api",
+  "media",
+  "_cfpress",
+  "sitemap",
+  "robots",
+  "rss",
+  "feed",
+  "login",
+  "logout",
+  "setup",
+]);
+
+export const ADMIN_ROLES = ["owner", "admin"] as const;
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+export const API_SCOPES = [
+  "content:read",
+  "content:write",
+  "media:read",
+  "media:write",
+  "plugins:read",
+  "plugins:write",
+  "settings:read",
+  "settings:write",
+  "ai:generate",
+  "backup:read",
+  "backup:write",
+  "update:read",
+  "update:write",
+] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
+
+export const EMAIL_PROVIDERS = [
+  "none",
+  "cloudflare",
+  "resend",
+  "brevo",
+  "mailgun",
+  "postmark",
+  "webhook",
+  "smtp",
+] as const;
+export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
+
+export const AI_PROVIDERS = ["workers-ai", "openai", "anthropic"] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+export const PLUGIN_TABLE_PREFIX = "plg_";
+export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+export const MAX_PLUGIN_BYTES = 512 * 1024;
+export const MAX_REVISIONS = 20;
+export const MAX_MCP_BODY_BYTES = 1024 * 1024;
+
+export const DEFAULT_DESIGN_TOKENS = {
+  primary: "#4F46E5",
+  "primary-dark": "#4338CA",
+  slate: "#0F172A",
+  muted: "#64748B",
+  surface: "#FFFFFF",
+  background: "#F8FAFC",
+  border: "#E2E8F0",
+  success: "#059669",
+  danger: "#DC2626",
+  "font-sans": "Inter, ui-sans-serif, system-ui, sans-serif",
+  "font-display": "Inter, ui-sans-serif, system-ui, sans-serif",
+  radius: "0.75rem",
+  container: "1200px",
+} as const;
+
+export const ADMIN_NAV = [
+  { key: "dashboard", label: "Dashboard", path: "/admin" },
+  { key: "view-site", label: "View Site", path: "/admin/view-site" },
+  { key: "pages", label: "Pages", path: "/admin/pages" },
+  { key: "components", label: "Components", path: "/admin/components" },
+  { key: "blogs", label: "Blogs", path: "/admin/blogs" },
+  { key: "gallery", label: "Gallery", path: "/admin/gallery" },
+  { key: "media", label: "Media", path: "/admin/media" },
+  { key: "plugins", label: "Plugins", path: "/admin/plugins" },
+  { key: "appearance", label: "Appearance", path: "/admin/appearance" },
+  { key: "settings", label: "Settings", path: "/admin/settings" },
+] as const;
+
+export const BRAND = {
+  name: APP_NAME,
+  vendor: APP_VENDOR,
+  slate: "#0F172A",
+  indigo: "#4F46E5",
+  tagline: "Cloudflare-native publishing",
+} as const;

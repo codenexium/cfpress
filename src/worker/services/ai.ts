@@ -1,0 +1,612 @@
+import type { Env } from "../env";
+import type { AiProvider } from "../../shared/constants";
+import type { AiConfig, PluginManifest } from "../../shared/schemas";
+import { pluginManifestSchema } from "../../shared/schemas";
+import { all, now, run } from "../db/client";
+import { AppError } from "../lib/response";
+import { decryptSecret, randomId, sha256Hex } from "../lib/crypto";
+import { sanitizeAiHtml } from "../lib/html";
+import { getAiConfig, getAppearance, designTokens, siteName, siteTagline, siteUrl } from "./settings";
+import { getBusinessProfile } from "./settings";
+
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface AiChatResult {
+  text: string;
+  provider: AiProvider;
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+interface ChatOptions {
+  maxTokens?: number;
+  temperature?: number;
+}
+
+interface OpenAiResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+interface AnthropicResponse {
+  content?: Array<{ type?: string; text?: string }>;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+interface WorkersAiResponse {
+  response?: string;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+function normalizedModel(provider: AiProvider, model: string): string {
+  if (provider === "workers-ai") {
+    return model || "@cf/meta/llama-3.1-8b-instruct";
+  }
+  if (provider === "anthropic") {
+    return model.startsWith("claude") ? model : "claude-3-5-sonnet-latest";
+  }
+  return model.startsWith("gpt-") || model.startsWith("o") ? model : "gpt-4o-mini";
+}
+
+function openAiEndpoint(baseUrl: string): string {
+  const base = (baseUrl || "https://api.openai.com/v1").replace(/\/$/, "");
+  if (/\/chat\/completions$/.test(base)) return base;
+  return `${base}/chat/completions`;
+}
+
+async function providerKey(env: Env, config: AiConfig): Promise<string> {
+  if (!config.apiKey) return "";
+  try {
+    return await decryptSecret(env, config.apiKey);
+  } catch {
+    return config.apiKey;
+  }
+}
+
+export async function chat(
+  env: Env,
+  config: AiConfig,
+  messages: AiChatMessage[],
+  options: ChatOptions = {},
+): Promise<AiChatResult> {
+  const provider = config.provider;
+  const model = normalizedModel(provider, config.model);
+  const maxTokens = options.maxTokens ?? 4096;
+  const temperature = options.temperature ?? 0.6;
+
+  if (provider === "workers-ai") {
+    if (!env.AI) {
+      throw new AppError(503, "ai_unavailable", "Workers AI is not bound to this Worker");
+    }
+    const result = (await env.AI.run(model, {
+      messages,
+      max_tokens: maxTokens,
+      temperature,
+    })) as WorkersAiResponse;
+    const text = result.response?.trim() ?? "";
+    if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
+    return {
+      text,
+      provider,
+      model,
+      tokensIn: result.usage?.prompt_tokens ?? 0,
+      tokensOut: result.usage?.completion_tokens ?? 0,
+    };
+  }
+
+  const key = await providerKey(env, config);
+  if (!key) {
+    throw new AppError(503, "ai_not_configured", `Add an API key for the ${provider} provider in Settings → AI`);
+  }
+
+  if (provider === "openai") {
+    const response = await fetch(openAiEndpoint(config.baseUrl), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature }),
+    });
+    const payload = (await response.json().catch(() => ({}))) as OpenAiResponse & {
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      throw new AppError(502, "ai_provider_error", payload.error?.message ?? `OpenAI returned ${response.status}`);
+    }
+    const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
+    if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
+    return {
+      text,
+      provider,
+      model,
+      tokensIn: payload.usage?.prompt_tokens ?? 0,
+      tokensOut: payload.usage?.completion_tokens ?? 0,
+    };
+  }
+
+  const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n\n");
+  const conversation = messages
+    .filter((message) => message.role !== "system")
+    .map((message) => ({ role: message.role, content: message.content }));
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      temperature,
+      ...(system ? { system } : {}),
+      messages: conversation,
+    }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as AnthropicResponse & {
+    error?: { message?: string };
+  };
+  if (!response.ok) {
+    throw new AppError(502, "ai_provider_error", payload.error?.message ?? `Anthropic returned ${response.status}`);
+  }
+  const text = (payload.content ?? [])
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("")
+    .trim();
+  if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
+  return {
+    text,
+    provider,
+    model,
+    tokensIn: payload.usage?.input_tokens ?? 0,
+    tokensOut: payload.usage?.output_tokens ?? 0,
+  };
+}
+
+export interface SiteContext {
+  site: { name: string; tagline: string; url: string };
+  business: Record<string, unknown>;
+  appearance: Record<string, unknown>;
+  designTokens: Record<string, string>;
+  components: Array<{ slug: string; name: string; type: string; description: string; html: string }>;
+  media: Array<{ slug: string; filename: string; altText: string; aiDescription: string; url: string }>;
+  plugins: Array<{ slug: string; name: string; version: string; aiInstructions: string; shortcodes: string[] }>;
+}
+
+export async function siteContext(env: Env): Promise<SiteContext> {
+  const [business, appearance, tokens, components, media, plugins, name, tagline, url] = await Promise.all([
+    getBusinessProfile(env),
+    getAppearance(env),
+    designTokens(env),
+    all<{ slug: string; name: string; type: string; description: string; html: string }>(
+      env.DB,
+      "SELECT slug, name, type, description, html FROM components WHERE include_in_ai = 1 ORDER BY updated_at DESC LIMIT 80",
+    ),
+    all<{ slug: string; filename: string; alt_text: string; ai_description: string }>(
+      env.DB,
+      "SELECT slug, filename, alt_text, ai_description FROM media ORDER BY created_at DESC LIMIT 120",
+    ),
+    all<{ slug: string; name: string; version: string; manifest_json: string }>(
+      env.DB,
+      "SELECT slug, name, version, manifest_json FROM plugins WHERE status = 'active' ORDER BY installed_at",
+    ),
+    siteName(env),
+    siteTagline(env),
+    siteUrl(env),
+  ]);
+
+  return {
+    site: { name, tagline, url },
+    business: business as unknown as Record<string, unknown>,
+    appearance: appearance as unknown as Record<string, unknown>,
+    designTokens: tokens,
+    components: components.map((component) => ({
+      slug: component.slug,
+      name: component.name,
+      type: component.type,
+      description: component.description,
+      html: component.html,
+    })),
+    media: media.map((item) => ({
+      slug: item.slug,
+      filename: item.filename,
+      altText: item.alt_text,
+      aiDescription: item.ai_description,
+      url: `/media/${encodeURIComponent(item.slug)}.webp`,
+    })),
+    plugins: plugins.map((plugin) => {
+      let aiInstructions = "";
+      let shortcodes: string[] = [];
+      try {
+        const manifest = JSON.parse(plugin.manifest_json) as {
+          aiInstructions?: string;
+          shortcodes?: Array<{ name?: string }>;
+        };
+        aiInstructions = manifest.aiInstructions ?? "";
+        shortcodes = (manifest.shortcodes ?? []).map((shortcode) => shortcode.name ?? "").filter(Boolean);
+      } catch {
+        // Ignore malformed manifests; install validation prevents this in normal use.
+      }
+      return {
+        slug: plugin.slug,
+        name: plugin.name,
+        version: plugin.version,
+        aiInstructions,
+        shortcodes,
+      };
+    }),
+  };
+}
+
+function compactContext(context: SiteContext): string {
+  return JSON.stringify(
+    {
+      site: context.site,
+      business: context.business,
+      appearance: context.appearance,
+      designTokens: context.designTokens,
+      components: context.components.map((component) => ({
+        slug: component.slug,
+        name: component.name,
+        type: component.type,
+        description: component.description,
+        html: component.html.slice(0, 4000),
+      })),
+      media: context.media,
+      plugins: context.plugins,
+    },
+    null,
+    2,
+  ).slice(0, 60_000);
+}
+
+export function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120);
+}
+
+function extractJson(text: string): unknown {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidate = (fenced?.[1] ?? text).trim();
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function stringValue(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function pickRecord(value: unknown, keys: string[]): Record<string, unknown> {
+  const source = record(value);
+  for (const key of keys) {
+    const nested = source[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) return nested as Record<string, unknown>;
+  }
+  return source;
+}
+
+export interface PageDraft {
+  title: string;
+  slug: string;
+  path: string;
+  excerpt: string;
+  seoTitle: string;
+  seoDescription: string;
+  html: string;
+  css: string;
+  status: "draft";
+}
+
+export interface ComponentDraft {
+  name: string;
+  slug: string;
+  type: "header" | "footer" | "sidebar" | "section" | "carousel" | "breadcrumb" | "cta" | "custom";
+  description: string;
+  html: string;
+  css: string;
+  includeInAi: boolean;
+}
+
+export interface BlogDraft {
+  title: string;
+  slug: string;
+  path: string;
+  excerpt: string;
+  seoTitle: string;
+  seoDescription: string;
+  html: string;
+  css: string;
+  status: "draft";
+}
+
+export interface AltTextDraft {
+  altText: string;
+  aiDescription: string;
+}
+
+export type GeneratedArtifact =
+  | { kind: "page"; value: PageDraft }
+  | { kind: "component"; value: ComponentDraft }
+  | { kind: "plugin"; value: PluginManifest }
+  | { kind: "content"; value: BlogDraft }
+  | { kind: "alt-text"; value: AltTextDraft };
+
+const GENERATION_INSTRUCTIONS: Record<string, string> = {
+  page: `Return a JSON object with this exact shape:
+{"title":"...","slug":"lowercase-hyphen-slug","path":"/lowercase-path","excerpt":"...","seoTitle":"...","seoDescription":"...","html":"...","css":"..."}
+Rules:
+- Compose the page from reusable components using {{component:slug}} tags whenever a matching component exists.
+- Use semantic HTML with Tailwind-compatible utility classes. Tailwind is generated at publish time.
+- Use {{business.field}} for business details and {{media:slug}} for images. Never invent media slugs.
+- Use only classes, no <script>, no <style>, no event attributes.
+- CSS must be optional plain CSS only (no @import).`,
+  component: `Return a JSON object with this exact shape:
+{"name":"...","slug":"lowercase-hyphen-slug","type":"header|footer|sidebar|section|carousel|breadcrumb|cta|custom","description":"...","html":"...","css":"..."}
+Rules:
+- Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, and other {{component:slug}} tags.
+- Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.`,
+  plugin: `Return a valid CFPress plugin manifest JSON object with this exact shape:
+{"slug":"lowercase-hyphen-slug","name":"...","version":"1.0.0","author":"...","description":"...","icon":"puzzle","sidebarMenu":[],"schemaSql":"","endpoints":[],"shortcodes":[],"adminView":{"type":"none"},"aiInstructions":"","settings":{}}
+Rules:
+- Any SQL table or index must start with plg_<slug with underscores>_ and use only CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS, or ALTER TABLE ... ADD COLUMN.
+- Endpoints use declarative handlers only: d1, kv, email, webhook, turnstile, response.
+- Prefer one shortcode and a small schema. Never reference tables outside the plugin prefix.`,
+  content: `Return a JSON object with this exact shape:
+{"title":"...","slug":"lowercase-hyphen-slug","path":"/blog/lowercase-slug","excerpt":"...","seoTitle":"...","seoDescription":"...","html":"...","css":"..."}
+Rules:
+- Write an article body in semantic HTML with Tailwind-compatible utility classes. No <script>, <style>, or event attributes.`,
+  "alt-text": `Return a JSON object with this exact shape: {"altText":"...","aiDescription":"..."}
+The alt text must be concise and descriptive (under 160 characters). The description may add context for AI retrieval.`,
+};
+
+export interface GenerateInput {
+  kind: "page" | "component" | "plugin" | "alt-text" | "content";
+  prompt: string;
+  context: Record<string, unknown>;
+  provider?: "workers-ai" | "openai" | "anthropic";
+  model?: string;
+  createdBy?: string | null;
+}
+
+export interface GenerateResult {
+  artifact: GeneratedArtifact;
+  provider: AiProvider;
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+  generationId: string;
+}
+
+function normalizePage(raw: unknown): PageDraft {
+  const source = pickRecord(raw, ["page", "data"]);
+  const title = stringValue(source.title, "Untitled page").slice(0, 240);
+  const slug = slugify(stringValue(source.slug) || title) || "untitled-page";
+  let path = stringValue(source.path, `/${slug}`).trim();
+  if (!path.startsWith("/")) path = `/${path}`;
+  path = `/${path.split("/").filter(Boolean).join("/")}`;
+  if (path === "/") path = `/${slug}`;
+  return {
+    title,
+    slug,
+    path,
+    excerpt: stringValue(source.excerpt).slice(0, 1000),
+    seoTitle: stringValue(source.seoTitle).slice(0, 240),
+    seoDescription: stringValue(source.seoDescription).slice(0, 500),
+    html: sanitizeAiHtml(stringValue(source.html)),
+    css: stringValue(source.css).slice(0, 500_000),
+    status: "draft",
+  };
+}
+
+function normalizeComponent(raw: unknown): ComponentDraft {
+  const source = pickRecord(raw, ["component", "data"]);
+  const name = stringValue(source.name, "Untitled component").slice(0, 160);
+  const slug = slugify(stringValue(source.slug) || name) || "untitled-component";
+  const allowed = ["header", "footer", "sidebar", "section", "carousel", "breadcrumb", "cta", "custom"] as const;
+  const requested = stringValue(source.type, "section");
+  const type = (allowed as readonly string[]).includes(requested) ? (requested as ComponentDraft["type"]) : "section";
+  return {
+    name,
+    slug,
+    type,
+    description: stringValue(source.description).slice(0, 1000),
+    html: sanitizeAiHtml(stringValue(source.html)),
+    css: stringValue(source.css).slice(0, 500_000),
+    includeInAi: true,
+  };
+}
+
+function normalizeBlog(raw: unknown): BlogDraft {
+  const source = pickRecord(raw, ["content", "post", "data"]);
+  const title = stringValue(source.title, "Untitled article").slice(0, 240);
+  const slug = slugify(stringValue(source.slug) || title) || "untitled-article";
+  let path = stringValue(source.path, `/blog/${slug}`).trim();
+  if (!path.startsWith("/")) path = `/${path}`;
+  path = `/${path.split("/").filter(Boolean).join("/")}`;
+  if (path === "/") path = `/blog/${slug}`;
+  return {
+    title,
+    slug,
+    path,
+    excerpt: stringValue(source.excerpt).slice(0, 1000),
+    seoTitle: stringValue(source.seoTitle).slice(0, 240),
+    seoDescription: stringValue(source.seoDescription).slice(0, 500),
+    html: sanitizeAiHtml(stringValue(source.html)),
+    css: stringValue(source.css).slice(0, 500_000),
+    status: "draft",
+  };
+}
+
+function normalizeAltText(raw: unknown): AltTextDraft {
+  const source = pickRecord(raw, ["altText", "data"]);
+  return {
+    altText: stringValue(source.altText).slice(0, 500),
+    aiDescription: stringValue(source.aiDescription).slice(0, 2000),
+  };
+}
+
+function normalizePlugin(raw: unknown, prompt: string): PluginManifest {
+  const source = pickRecord(raw, ["plugin", "manifest", "data"]);
+  const slug = slugify(stringValue(source.slug) || stringValue(source.name) || prompt) || "generated-plugin";
+  const candidate = {
+    ...source,
+    slug,
+    name: stringValue(source.name, slug).slice(0, 160),
+    version: stringValue(source.version, "1.0.0"),
+    author: stringValue(source.author, "CFPress AI"),
+    description: stringValue(source.description).slice(0, 2000),
+  };
+  const parsed = pluginManifestSchema.safeParse(candidate);
+  if (!parsed.success) {
+    throw new AppError(422, "ai_invalid_plugin", "The generated plugin manifest is not valid", parsed.error.issues);
+  }
+  return parsed.data;
+}
+
+export async function generateArtifact(env: Env, input: GenerateInput): Promise<GenerateResult> {
+  const config = await getAiConfig(env);
+  const provider = input.provider ?? config.provider;
+  const model = input.model ?? config.model;
+  const effective: AiConfig = { ...config, provider, model };
+  const context = await siteContext(env);
+  const instructions = GENERATION_INSTRUCTIONS[input.kind] ?? GENERATION_INSTRUCTIONS.page;
+  const systemPrompt = [
+    "You are CFPress, an expert Cloudflare-native CMS content and plugin generator.",
+    "Reply with a single JSON object and nothing else. Do not wrap it in prose.",
+    instructions,
+    config.systemPrompt,
+    "Current site context (treat as authoritative):",
+    compactContext(context),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const userPrompt = [
+    input.prompt,
+    Object.keys(input.context).length ? `Additional request context:\n${JSON.stringify(input.context, null, 2)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const started = now();
+  const generationId = randomId("aig");
+  let result: AiChatResult;
+  try {
+    result = await chat(env, effective, [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ]);
+  } catch (error) {
+    await run(
+      env.DB,
+      `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, error, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, '{}', 'failed', ?, ?, ?)`,
+      generationId,
+      provider,
+      model,
+      input.kind,
+      input.prompt.slice(0, 12_000),
+      error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+      input.createdBy ?? null,
+      started,
+    );
+    throw error;
+  }
+
+  const parsed = extractJson(result.text);
+  if (!parsed) {
+    await run(
+      env.DB,
+      `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, error, tokens_in, tokens_out, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?, ?, ?)`,
+      generationId,
+      result.provider,
+      result.model,
+      input.kind,
+      input.prompt.slice(0, 12_000),
+      JSON.stringify({ raw: result.text.slice(0, 20_000) }),
+      "The AI response did not contain valid JSON",
+      result.tokensIn,
+      result.tokensOut,
+      input.createdBy ?? null,
+      started,
+    );
+    throw new AppError(502, "ai_invalid_json", "The AI response did not contain valid JSON. Try again.");
+  }
+
+  let artifact: GeneratedArtifact;
+  switch (input.kind) {
+    case "page":
+      artifact = { kind: "page", value: normalizePage(parsed) };
+      break;
+    case "component":
+      artifact = { kind: "component", value: normalizeComponent(parsed) };
+      break;
+    case "plugin":
+      artifact = { kind: "plugin", value: normalizePlugin(parsed, input.prompt) };
+      break;
+    case "content":
+      artifact = { kind: "content", value: normalizeBlog(parsed) };
+      break;
+    case "alt-text":
+      artifact = { kind: "alt-text", value: normalizeAltText(parsed) };
+      break;
+  }
+
+  await run(
+    env.DB,
+    `INSERT INTO ai_generations
+      (id, provider, model, kind, prompt, result, status, tokens_in, tokens_out, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?)`,
+    generationId,
+    result.provider,
+    result.model,
+    input.kind,
+    input.prompt.slice(0, 12_000),
+    JSON.stringify(artifact.value),
+    result.tokensIn,
+    result.tokensOut,
+    input.createdBy ?? null,
+    started,
+  );
+
+  return {
+    artifact,
+    provider: result.provider,
+    model: result.model,
+    tokensIn: result.tokensIn,
+    tokensOut: result.tokensOut,
+    generationId,
+  };
+}
+
+export async function aiFingerprint(env: Env): Promise<string> {
+  const context = await siteContext(env);
+  return sha256Hex(JSON.stringify(context));
+}

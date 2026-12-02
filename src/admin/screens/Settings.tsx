@@ -1,0 +1,1049 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  CloudUpload,
+  Download,
+  KeyRound,
+  Mail,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { api, downloadUrl, errorMessage } from "../api";
+import type {
+  ApiKeyView,
+  BackupItem,
+  ReleaseManifestView,
+  SettingsData,
+  UpdateCheckView,
+  UpdateStatusView,
+} from "../types";
+import { useAsync } from "../hooks";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  ErrorState,
+  Field,
+  IconButton,
+  PageHeader,
+  Select,
+  Spinner,
+  Tabs,
+  TextArea,
+  TextInput,
+  Toggle,
+  formatBytes,
+  formatDate,
+  statusTone,
+  useToast,
+} from "../ui";
+
+type SettingsTab = "site" | "business" | "security" | "email" | "ai" | "backup" | "updates" | "keys";
+
+const TABS: Array<{ value: SettingsTab; label: string }> = [
+  { value: "site", label: "Site" },
+  { value: "business", label: "Business profile" },
+  { value: "security", label: "Security" },
+  { value: "email", label: "Email" },
+  { value: "ai", label: "AI" },
+  { value: "backup", label: "Backup & restore" },
+  { value: "updates", label: "Updates" },
+  { value: "keys", label: "API keys" },
+];
+
+export function SettingsScreen({ tab }: { tab?: string }) {
+  const [active, setActive] = useState<SettingsTab>(
+    (TABS.find((entry) => entry.value === tab)?.value ?? "site") as SettingsTab,
+  );
+  const settings = useAsync(() => api<SettingsData>("/api/admin/settings"), []);
+
+  return (
+    <>
+      <PageHeader title="Settings" subtitle="Site, business context, security, email, AI, backups, updates, and API keys." />
+      <Tabs value={active} onChange={setActive} tabs={TABS} />
+
+      {settings.loading && !settings.data ? <Spinner label="Loading settings" /> : null}
+      {settings.error ? <ErrorState message={settings.error} onRetry={settings.reload} /> : null}
+
+      {settings.data ? (
+        <>
+          {active === "site" ? <SiteSettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "business" ? <BusinessSettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "security" ? <SecuritySettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "email" ? <EmailSettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "ai" ? <AiSettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "backup" ? <BackupSettings /> : null}
+          {active === "updates" ? <UpdateSettings /> : null}
+          {active === "keys" ? <ApiKeySettings /> : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/* ---------------------------------- site ---------------------------------- */
+
+function SiteSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState(data.site);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => setForm(data.site), [data.site]);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings/site", {
+        method: "PUT",
+        body: {
+          siteName: form.name,
+          siteTagline: form.tagline,
+          siteDescription: form.description,
+          siteUrl: form.url,
+        },
+      });
+      notify("Site settings saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card title="Site identity">
+      <Field label="Site name" required>
+        <TextInput value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+      </Field>
+      <Field label="Tagline">
+        <TextInput value={form.tagline} onChange={(event) => setForm({ ...form, tagline: event.target.value })} />
+      </Field>
+      <Field label="Description">
+        <TextArea
+          value={form.description}
+          onChange={(event) => setForm({ ...form, description: event.target.value })}
+          rows={2}
+        />
+      </Field>
+      <Field label="Public URL">
+        <TextInput
+          type="url"
+          value={form.url}
+          onChange={(event) => setForm({ ...form, url: event.target.value })}
+          placeholder="https://example.com"
+        />
+      </Field>
+      <div className="form-actions">
+        <Button variant="primary" onClick={() => void save()} disabled={saving}>
+          {saving ? "Saving…" : "Save site"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* -------------------------------- business -------------------------------- */
+
+function BusinessSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState(data.business);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => setForm(data.business), [data.business]);
+
+  function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings/business", { method: "PUT", body: form });
+      notify("Business profile saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card title="Business profile" description="Used by AI to write accurate, on-brand content.">
+      <div className="form-grid">
+        <Field label="Business type">
+          <TextInput value={form.businessType} onChange={(event) => update("businessType", event.target.value)} />
+        </Field>
+        <Field label="Business name">
+          <TextInput value={form.businessName} onChange={(event) => update("businessName", event.target.value)} />
+        </Field>
+        <Field label="Owner name">
+          <TextInput value={form.ownerName} onChange={(event) => update("ownerName", event.target.value)} />
+        </Field>
+        <Field label="Year established">
+          <TextInput value={form.yearEstablished} onChange={(event) => update("yearEstablished", event.target.value)} />
+        </Field>
+      </div>
+      <Field label="Tagline">
+        <TextInput value={form.tagline} onChange={(event) => update("tagline", event.target.value)} />
+      </Field>
+      <Field label="Brand voice">
+        <TextArea value={form.brandVoice} onChange={(event) => update("brandVoice", event.target.value)} rows={3} />
+      </Field>
+      <div className="form-grid">
+        <Field label="Email">
+          <TextInput type="email" value={form.email} onChange={(event) => update("email", event.target.value)} />
+        </Field>
+        <Field label="Phone">
+          <TextInput value={form.phone} onChange={(event) => update("phone", event.target.value)} />
+        </Field>
+        <Field label="WhatsApp">
+          <TextInput value={form.whatsapp} onChange={(event) => update("whatsapp", event.target.value)} />
+        </Field>
+        <Field label="Working hours">
+          <TextInput value={form.workingHours} onChange={(event) => update("workingHours", event.target.value)} />
+        </Field>
+      </div>
+      <Field label="Address">
+        <TextInput value={form.address} onChange={(event) => update("address", event.target.value)} />
+      </Field>
+      <div className="form-grid">
+        <Field label="City">
+          <TextInput value={form.city} onChange={(event) => update("city", event.target.value)} />
+        </Field>
+        <Field label="State / region">
+          <TextInput value={form.state} onChange={(event) => update("state", event.target.value)} />
+        </Field>
+        <Field label="Country">
+          <TextInput value={form.country} onChange={(event) => update("country", event.target.value)} />
+        </Field>
+      </div>
+      <Field label="Map embed URL">
+        <TextInput value={form.mapEmbed} onChange={(event) => update("mapEmbed", event.target.value)} />
+      </Field>
+      <div className="form-actions">
+        <Button variant="primary" onClick={() => void save()} disabled={saving}>
+          {saving ? "Saving…" : "Save profile"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* -------------------------------- security -------------------------------- */
+
+function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState(data.security);
+  const [saving, setSaving] = useState(false);
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; expiresAt: number; userAgent: string; ip: string; current: boolean }>>([]);
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => setForm(data.security), [data.security]);
+
+  async function loadSessions() {
+    try {
+      const result = await api<{ current: string; sessions: typeof sessions }>("/api/auth/sessions");
+      setSessions(result.sessions);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  useEffect(() => {
+    void loadSessions();
+  }, []);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings/security", { method: "PUT", body: form });
+      notify("Security settings saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    try {
+      await api(`/api/auth/sessions/${id}`, { method: "DELETE" });
+      notify("Session revoked", "success");
+      void loadSessions();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  async function generateRecovery() {
+    setBusy("recovery");
+    try {
+      const result = await api<{ codes: string[]; warning: string }>("/api/admin/recovery-codes", {
+        method: "POST",
+        body: { confirm: true },
+      });
+      setCodes(result.codes);
+      notify(result.warning, "warning");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addPasskey() {
+    setBusy("passkey");
+    try {
+      const { startRegistration } = await import("@simplewebauthn/browser");
+      const options = await api<{ challengeId: string; options: Parameters<typeof startRegistration>[0]["optionsJSON"] }>(
+        "/api/auth/passkey/register/options",
+        { method: "POST" },
+      );
+      const response = await startRegistration({ optionsJSON: options.options });
+      await api("/api/auth/passkey/register/verify", {
+        method: "POST",
+        body: { challengeId: options.challengeId, response },
+      });
+      notify("Passkey registered", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <>
+      <Card title="Sessions & host">
+        <div className="form-grid">
+          <Field label="Session lifetime (days)">
+            <TextInput
+              type="number"
+              min={1}
+              max={365}
+              value={form.sessionDays}
+              onChange={(event) => setForm({ ...form, sessionDays: Number(event.target.value) })}
+            />
+          </Field>
+          <Field label="Canonical host" hint="Redirects other hosts to this one when set.">
+            <TextInput
+              value={form.canonicalHost}
+              onChange={(event) => setForm({ ...form, canonicalHost: event.target.value })}
+              placeholder="example.com"
+            />
+          </Field>
+        </div>
+        <div className="form-actions">
+          <Button variant="primary" onClick={() => void save()} disabled={saving}>
+            {saving ? "Saving…" : "Save security"}
+          </Button>
+        </div>
+      </Card>
+
+      <Card title="Recovery codes" description={`${data.recoveryRemaining} unused recovery codes remaining.`}>
+        <div className="stack">
+          <Button variant="subtle" icon={<ShieldCheck size={15} />} onClick={() => void generateRecovery()} disabled={busy === "recovery"}>
+            {busy === "recovery" ? "Generating…" : "Regenerate recovery codes"}
+          </Button>
+          {codes ? (
+            <div className="callout callout-warning">
+              <p style={{ marginBottom: "0.5rem" }}>Store these somewhere safe. They will not be shown again.</p>
+              <pre className="plugin-manifest-pre" style={{ maxHeight: 220 }}>{codes.join("\n")}</pre>
+            </div>
+          ) : null}
+        </div>
+      </Card>
+
+      <Card title="Passkeys">
+        <Button icon={<KeyRound size={15} />} onClick={() => void addPasskey()} disabled={busy === "passkey"}>
+          {busy === "passkey" ? "Waiting for authenticator…" : "Register a passkey"}
+        </Button>
+      </Card>
+
+      <Card title="Active sessions" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadSessions()}>Refresh</Button>}>
+        <div className="stack">
+          {sessions.length === 0 ? <p className="muted small">No sessions.</p> : null}
+          {sessions.map((session) => (
+            <div key={session.id} className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <div className="small">
+                  {session.current ? <Badge tone="success">current</Badge> : null} {session.ip || "unknown IP"}
+                </div>
+                <div className="small muted">{session.userAgent || "Unknown device"}</div>
+                <div className="small muted">Created {formatDate(session.createdAt)}</div>
+              </div>
+              {!session.current ? (
+                <IconButton label="Revoke" className="is-danger" onClick={() => void revoke(session.id)}>
+                  <Trash2 size={15} />
+                </IconButton>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </>
+  );
+}
+
+/* --------------------------------- email ---------------------------------- */
+
+function EmailSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState(data.email);
+  const [saving, setSaving] = useState(false);
+  const [testTo, setTestTo] = useState("");
+  const [logs, setLogs] = useState<Array<{ id: string; to: string; subject: string; provider: string; status: string; error: string; createdAt: string }>>([]);
+
+  useEffect(() => setForm(data.email), [data.email]);
+
+  function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function loadLogs() {
+    try {
+      const result = await api<{ items: typeof logs }>("/api/admin/email-logs");
+      setLogs(result.items);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  useEffect(() => {
+    void loadLogs();
+  }, []);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings/email", { method: "PUT", body: form });
+      notify("Email settings saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function sendTest() {
+    if (!testTo) return;
+    try {
+      await api("/api/admin/settings/email/test", { method: "POST", body: { to: testTo } });
+      notify("Test email sent", "success");
+      void loadLogs();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  return (
+    <>
+      <Card title="Email provider" description="Used for magic links, one-time codes, and security alerts.">
+        <Field label="Provider">
+          <Select value={form.provider} onChange={(event) => update("provider", event.target.value)}>
+            {["none", "cloudflare", "resend", "brevo", "mailgun", "postmark", "webhook", "smtp"].map((provider) => (
+              <option key={provider} value={provider}>
+                {provider}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <div className="form-grid">
+          <Field label="From name">
+            <TextInput value={form.fromName} onChange={(event) => update("fromName", event.target.value)} />
+          </Field>
+          <Field label="From email">
+            <TextInput type="email" value={form.fromEmail} onChange={(event) => update("fromEmail", event.target.value)} />
+          </Field>
+          <Field label="Reply-to">
+            <TextInput value={form.replyTo} onChange={(event) => update("replyTo", event.target.value)} />
+          </Field>
+          <Field label="API key" hint="Leave masked to keep the stored secret.">
+            <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} />
+          </Field>
+        </div>
+        {form.provider === "webhook" ? (
+          <Field label="Webhook endpoint">
+            <TextInput value={form.endpoint} onChange={(event) => update("endpoint", event.target.value)} />
+          </Field>
+        ) : null}
+        {form.provider === "smtp" ? (
+          <div className="form-grid">
+            <Field label="SMTP host">
+              <TextInput value={form.smtpHost} onChange={(event) => update("smtpHost", event.target.value)} />
+            </Field>
+            <Field label="SMTP port">
+              <TextInput
+                type="number"
+                value={form.smtpPort}
+                onChange={(event) => update("smtpPort", Number(event.target.value))}
+              />
+            </Field>
+            <Field label="SMTP username">
+              <TextInput value={form.smtpUsername} onChange={(event) => update("smtpUsername", event.target.value)} />
+            </Field>
+            <Field label="SMTP password">
+              <TextInput
+                type="password"
+                value={form.smtpPassword}
+                onChange={(event) => update("smtpPassword", event.target.value)}
+              />
+            </Field>
+          </div>
+        ) : null}
+        {form.provider === "smtp" ? (
+          <Toggle checked={form.smtpSecure} onChange={(value) => update("smtpSecure", value)} label="Use implicit TLS" />
+        ) : null}
+        <div className="form-actions">
+          <Button variant="primary" onClick={() => void save()} disabled={saving}>
+            {saving ? "Saving…" : "Save email"}
+          </Button>
+        </div>
+      </Card>
+
+      <Card title="Send a test email">
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}>
+            <Field label="Recipient">
+              <TextInput type="email" value={testTo} onChange={(event) => setTestTo(event.target.value)} />
+            </Field>
+          </div>
+          <Button icon={<Mail size={15} />} onClick={() => void sendTest()} disabled={!testTo}>
+            Send test
+          </Button>
+        </div>
+      </Card>
+
+      <Card title="Delivery log" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadLogs()}>Refresh</Button>}>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>To</th>
+                <th>Subject</th>
+                <th>Provider</th>
+                <th>Status</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              {logs.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted small">No deliveries logged.</td>
+                </tr>
+              ) : null}
+              {logs.map((log) => (
+                <tr key={log.id}>
+                  <td>{log.to}</td>
+                  <td className="small muted">{log.subject}</td>
+                  <td className="small muted">{log.provider}</td>
+                  <td>
+                    <Badge tone={statusTone(log.status)}>{log.status}</Badge>
+                  </td>
+                  <td className="small muted">{formatDate(log.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+/* ----------------------------------- ai ----------------------------------- */
+
+function AiSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState(data.ai);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => setForm(data.ai), [data.ai]);
+
+  function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
+    setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api("/api/admin/settings/ai", { method: "PUT", body: form });
+      notify("AI settings saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card title="AI provider" description={data.capabilities.ai ? "Workers AI binding detected." : "Bind Workers AI for the default provider."}>
+      <div className="form-grid">
+        <Field label="Provider">
+          <Select value={form.provider} onChange={(event) => update("provider", event.target.value as typeof form.provider)}>
+            <option value="workers-ai">Workers AI</option>
+            <option value="openai">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic</option>
+          </Select>
+        </Field>
+        <Field label="Model">
+          <TextInput value={form.model} onChange={(event) => update("model", event.target.value)} />
+        </Field>
+      </div>
+      <Field label="API key" hint="Leave masked to keep the stored secret. Not needed for Workers AI.">
+        <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} />
+      </Field>
+      <Field label="Base URL" hint="Optional for OpenAI-compatible endpoints.">
+        <TextInput value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} />
+      </Field>
+      <Field label="System prompt" hint="Appended to every AI generation request.">
+        <TextArea value={form.systemPrompt} onChange={(event) => update("systemPrompt", event.target.value)} rows={4} />
+      </Field>
+      <div className="form-actions">
+        <Button variant="primary" onClick={() => void save()} disabled={saving}>
+          {saving ? "Saving…" : "Save AI settings"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/* --------------------------------- backup --------------------------------- */
+
+function BackupSettings() {
+  const { notify } = useToast();
+  const status = useAsync(() => api<{ stats: Record<string, number>; backups: BackupItem[] }>("/api/admin/backup"));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<BackupItem | null>(null);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function snapshot() {
+    setBusy("snapshot");
+    try {
+      await api("/api/admin/backup/snapshot", { method: "POST", body: { label: "manual" } });
+      notify("Snapshot created", "success");
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore() {
+    if (!restoreFile) return;
+    setBusy("restore");
+    try {
+      const form = new FormData();
+      form.append("file", restoreFile);
+      const result = await api<{ tables: number; rows: number; media: number }>("/api/admin/backup/restore", {
+        method: "POST",
+        raw: form,
+      });
+      notify(`Restored ${result.tables} tables, ${result.rows} rows, ${result.media} media files`, "success");
+      setRestoreFile(null);
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restoreSnapshot(id: string) {
+    setBusy(`restore-${id}`);
+    try {
+      await api(`/api/admin/backup/restore-snapshot/${id}`, { method: "POST" });
+      notify("Snapshot restored", "success");
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    if (!toDelete) return;
+    try {
+      await api(`/api/admin/backup/snapshot/${toDelete.id}`, { method: "DELETE" });
+      notify("Snapshot deleted", "success");
+      setToDelete(null);
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  return (
+    <>
+      <Card title="Export" description="Download a portable backup of content, media, users, plugins, and plugin data.">
+        <div className="row">
+          <Button icon={<Download size={15} />} onClick={() => downloadUrl("/api/admin/backup/export?format=zip", "cfpress-backup.zip")}>
+            Export ZIP
+          </Button>
+          <Button
+            icon={<Download size={15} />}
+            onClick={() => downloadUrl("/api/admin/backup/export?format=json", "cfpress-backup.json")}
+          >
+            Export JSON
+          </Button>
+          <Button icon={<CloudUpload size={15} />} onClick={() => void snapshot()} disabled={busy === "snapshot"}>
+            {busy === "snapshot" ? "Snapshotting…" : "Create snapshot"}
+          </Button>
+        </div>
+      </Card>
+
+      <Card title="Restore" description="Restore from a .zip or .cfpress-backup.json export.">
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}>
+            <Field label="Backup file">
+              <TextInput readOnly value={restoreFile?.name ?? ""} placeholder="Choose a backup file" onClick={() => fileInput.current?.click()} />
+            </Field>
+          </div>
+          <Button onClick={() => fileInput.current?.click()} icon={<Upload size={15} />}>
+            Choose
+          </Button>
+          <Button variant="danger" onClick={() => void restore()} disabled={!restoreFile || busy === "restore"}>
+            {busy === "restore" ? "Restoring…" : "Restore"}
+          </Button>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".zip,.json"
+          hidden
+          onChange={(event) => {
+            setRestoreFile(event.target.files?.[0] ?? null);
+            event.target.value = "";
+          }}
+        />
+        <p className="small muted">Restoring overwrites existing tables. Published pages are re-rendered afterwards.</p>
+      </Card>
+
+      <Card title="Snapshots" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={status.reload}>Refresh</Button>}>
+        {status.loading ? <Spinner label="Loading snapshots" /> : null}
+        {status.data ? (
+          status.data.backups.length === 0 ? (
+            <p className="muted small">No snapshots yet.</p>
+          ) : (
+            <div className="stack">
+              {status.data.backups.map((item) => (
+                <div key={item.id} className="row" style={{ justifyContent: "space-between" }}>
+                  <div>
+                    <div className="small">
+                      <Badge tone={statusTone(item.status)}>{item.status}</Badge> {item.kind}
+                    </div>
+                    <div className="small muted">
+                      {formatDate(item.createdAt)} · {formatBytes(item.sizeBytes)}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: "0.25rem" }}>
+                    <Button size="sm" onClick={() => void restoreSnapshot(item.id)} disabled={busy === `restore-${item.id}`}>
+                      Restore
+                    </Button>
+                    <IconButton label="Delete snapshot" className="is-danger" onClick={() => setToDelete(item)}>
+                      <Trash2 size={15} />
+                    </IconButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : null}
+      </Card>
+
+      <ConfirmDialog
+        open={Boolean(toDelete)}
+        title="Delete snapshot?"
+        message="This removes the stored snapshot from KV."
+        confirmLabel="Delete"
+        onConfirm={() => void remove()}
+        onClose={() => setToDelete(null)}
+      />
+    </>
+  );
+}
+
+/* --------------------------------- updates -------------------------------- */
+
+function UpdateSettings() {
+  const { notify } = useToast();
+  const status = useAsync(() => api<UpdateStatusView>("/api/admin/update"));
+  const [check, setCheck] = useState<UpdateCheckView | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [customUrl, setCustomUrl] = useState("");
+  const [applyManifest, setApplyManifest] = useState<ReleaseManifestView | null>(null);
+
+  async function checkNow() {
+    setBusy("check");
+    try {
+      const result = await api<UpdateCheckView>("/api/admin/update/check");
+      setCheck(result);
+      notify(result.updateAvailable ? `Update ${result.manifest.version} available` : "You are up to date", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function checkUrl() {
+    if (!customUrl) return;
+    setBusy("check-url");
+    try {
+      const result = await api<UpdateCheckView>("/api/admin/update/check-url", { method: "POST", body: { url: customUrl } });
+      setCheck(result);
+      notify(result.updateAvailable ? `Update ${result.manifest.version} available` : "No update at that URL", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function apply() {
+    if (!applyManifest) return;
+    setBusy("apply");
+    try {
+      const result = await api<{ fromVersion: string; toVersion: string; migrations: number }>("/api/admin/update/apply", {
+        method: "POST",
+        body: { manifest: applyManifest, confirm: true },
+      });
+      notify(`Updated ${result.fromVersion} → ${result.toVersion} (${result.migrations} migrations)`, "success");
+      setApplyManifest(null);
+      setCheck(null);
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function rollback(updateId: string) {
+    setBusy(`rollback-${updateId}`);
+    try {
+      await api("/api/admin/update/rollback", { method: "POST", body: { updateId } });
+      notify("Rolled back", "success");
+      status.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (status.loading && !status.data) return <Spinner label="Loading update status" />;
+  if (status.error) return <ErrorState message={status.error} onRetry={status.reload} />;
+  if (!status.data) return null;
+
+  return (
+    <>
+      <Card title="Update status">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: "0.75rem" }}>
+          <div>
+            <div className="small muted">Current version</div>
+            <strong style={{ fontSize: "1.2rem" }}>{status.data.currentVersion}</strong>
+          </div>
+          <div>
+            <div className="small muted">Cloudflare deploy</div>
+            <Badge tone={status.data.cloudflareConfigured ? "success" : "warning"}>
+              {status.data.cloudflareConfigured ? "Configured" : "Not configured"}
+            </Badge>
+          </div>
+          <div>
+            <div className="small muted">Auto minor/patch</div>
+            <Badge tone={status.data.autoMinor ? "success" : "neutral"}>{status.data.autoMinor ? "On" : "Off"}</Badge>
+          </div>
+        </div>
+        <p className="small muted">Manifest: {status.data.manifestUrl}</p>
+        <div className="row" style={{ marginTop: "0.75rem" }}>
+          <Button icon={<RefreshCw size={15} />} onClick={() => void checkNow()} disabled={busy === "check"}>
+            {busy === "check" ? "Checking…" : "Check for updates"}
+          </Button>
+        </div>
+        <div className="row" style={{ marginTop: "0.75rem", alignItems: "flex-end" }}>
+          <div style={{ flex: 1 }}>
+            <Field label="Check a custom manifest URL">
+              <TextInput value={customUrl} onChange={(event) => setCustomUrl(event.target.value)} placeholder="https://example.com/release.json" />
+            </Field>
+          </div>
+          <Button onClick={() => void checkUrl()} disabled={!customUrl || busy === "check-url"}>
+            Check URL
+          </Button>
+        </div>
+        {check ? (
+          <div className={`callout ${check.updateAvailable ? "callout-info" : ""}`} style={{ marginTop: "0.75rem" }}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <strong>{check.updateAvailable ? `v${check.manifest.version} available` : "No update available"}</strong>
+                <div className="small muted">
+                  Type: {check.updateType} · min version {check.manifest.min_version || "—"}
+                </div>
+                {check.manifest.changelog ? <p className="small" style={{ marginTop: "0.35rem" }}>{check.manifest.changelog}</p> : null}
+              </div>
+              {check.updateAvailable ? (
+                <Button variant="primary" onClick={() => setApplyManifest(check.manifest)}>
+                  Update now
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card title="Update history">
+        {status.data.history.length === 0 ? <p className="muted small">No updates recorded.</p> : null}
+        <div className="stack">
+          {status.data.history.map((item) => (
+            <div key={item.id} className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <div className="small">
+                  <Badge tone={statusTone(item.status)}>{item.status}</Badge> {item.fromVersion} → {item.toVersion}
+                </div>
+                <div className="small muted">{formatDate(item.createdAt)}</div>
+                {item.changelog ? <div className="small muted">{item.changelog}</div> : null}
+              </div>
+              <Button size="sm" onClick={() => void rollback(item.id)} disabled={busy === `rollback-${item.id}`}>
+                {busy === `rollback-${item.id}` ? "Rolling back…" : "Rollback"}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <ConfirmDialog
+        open={Boolean(applyManifest)}
+        title={`Update to ${applyManifest?.version ?? ""}?`}
+        message="CFPress creates a pre-update snapshot, verifies checksums, deploys the Worker, runs migrations, and re-publishes content."
+        confirmLabel="Update now"
+        tone="primary"
+        onConfirm={() => void apply()}
+        onClose={() => setApplyManifest(null)}
+      />
+    </>
+  );
+}
+
+/* ---------------------------------- keys ---------------------------------- */
+
+function ApiKeySettings() {
+  const { notify } = useToast();
+  const data = useAsync(() => api<{ items: ApiKeyView[]; availableScopes: string[] }>("/api/admin/api-keys"));
+  const [name, setName] = useState("");
+  const [scopes, setScopes] = useState<string[]>(["content:read"]);
+  const [created, setCreated] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function create(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim() || scopes.length === 0) return;
+    setBusy(true);
+    try {
+      const result = await api<{ key: string; name: string }>("/api/admin/api-keys", {
+        method: "POST",
+        body: { name, scopes },
+      });
+      setCreated(result.key);
+      setName("");
+      notify("API key created", "success");
+      data.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revoke(id: string) {
+    try {
+      await api(`/api/admin/api-keys/${id}`, { method: "DELETE" });
+      notify("API key revoked", "success");
+      data.reload();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  return (
+    <>
+      <Card title="Create an API key" description="Used for MCP, automation, and scoped integrations.">
+        <form onSubmit={create}>
+          <Field label="Key name" required>
+            <TextInput value={name} onChange={(event) => setName(event.target.value)} placeholder="MCP agent" required />
+          </Field>
+          <Field label="Scopes">
+            <div className="row" style={{ gap: "0.5rem" }}>
+              {(data.data?.availableScopes ?? []).map((scope) => {
+                const checked = scopes.includes(scope);
+                return (
+                  <label key={scope} className="row" style={{ gap: "0.3rem", fontSize: "0.78rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) =>
+                        setScopes((current) =>
+                          event.target.checked ? [...current, scope] : current.filter((value) => value !== scope),
+                        )
+                      }
+                    />
+                    {scope}
+                  </label>
+                );
+              })}
+            </div>
+          </Field>
+          <div className="form-actions">
+            <Button type="submit" variant="primary" icon={<Plus size={15} />} disabled={busy || !name.trim()}>
+              {busy ? "Creating…" : "Create key"}
+            </Button>
+          </div>
+        </form>
+        {created ? (
+          <div className="callout callout-warning" style={{ marginTop: "0.75rem" }}>
+            <p style={{ marginBottom: "0.35rem" }}>Copy this key now. It is shown only once.</p>
+            <pre className="plugin-manifest-pre" style={{ maxHeight: 120 }}>{created}</pre>
+          </div>
+        ) : null}
+      </Card>
+
+      <Card title="API keys" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={data.reload}>Refresh</Button>}>
+        {data.loading ? <Spinner label="Loading keys" /> : null}
+        {data.data && data.data.items.length === 0 ? <p className="muted small">No API keys yet.</p> : null}
+        <div className="stack">
+          {data.data?.items.map((item) => (
+            <div key={item.id} className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <div className="small">
+                  <strong>{item.name}</strong> <span className="inline-code">{item.prefix}…</span>{" "}
+                  <Badge tone={item.revoked ? "danger" : "success"}>{item.revoked ? "revoked" : "active"}</Badge>
+                </div>
+                <div className="small muted">{item.scopes.join(", ")}</div>
+                <div className="small muted">
+                  Created {formatDate(item.createdAt)} · last used {formatDate(item.lastUsedAt)}
+                </div>
+              </div>
+              {!item.revoked ? (
+                <IconButton label="Revoke" className="is-danger" onClick={() => void revoke(item.id)}>
+                  <Trash2 size={15} />
+                </IconButton>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </Card>
+    </>
+  );
+}

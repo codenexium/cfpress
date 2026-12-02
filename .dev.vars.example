@@ -1,0 +1,11 @@
+# Copy this file to .dev.vars for local development.
+# Never commit .dev.vars.
+
+# One-time token required by /admin/setup. Generate with:
+#   node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"
+SETUP_TOKEN=replace-with-a-long-random-setup-token
+
+# 32-byte key, base64 encoded, used to encrypt provider credentials at rest.
+# Generate with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+CFPRESS_ENCRYPTION_KEY=replace-with-a-32-byte-base64-key

@@ -1,0 +1,6 @@
+node_modules
+dist
+.wrangler
+coverage
+src/worker/db/generated-migrations.ts
+pnpm-lock.yaml

@@ -1,0 +1,412 @@
+import { z } from "zod";
+import {
+  API_SCOPES,
+  AI_PROVIDERS,
+  EMAIL_PROVIDERS,
+  MAX_MEDIA_BYTES,
+  MAX_PAGE_BYTES,
+  MAX_PLUGIN_BYTES,
+} from "./constants";
+
+const slug = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use lowercase letters, numbers, and hyphens");
+const pathValue = z
+  .string()
+  .min(1)
+  .max(240)
+  .regex(/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*)?$/, "Invalid path");
+const urlValue = z.string().url().max(2048).or(z.literal(""));
+const timestamp = z.number().int().nonnegative();
+
+export const paginationSchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  perPage: z.coerce.number().int().min(1).max(100).default(20),
+  q: z.string().max(200).default(""),
+});
+
+export const setupSchema = z.object({
+  setupToken: z.string().min(16).max(512),
+  siteName: z.string().min(1).max(120),
+  siteTagline: z.string().max(240).default(""),
+  adminEmail: z.string().email().max(320),
+  adminName: z.string().min(1).max(120).default("Site Owner"),
+  siteUrl: urlValue.default(""),
+  businessType: z.string().max(120).default(""),
+  country: z.string().max(120).default(""),
+});
+
+export const businessProfileSchema = z.object({
+  businessType: z.string().max(120).default(""),
+  businessName: z.string().max(160).default(""),
+  ownerName: z.string().max(160).default(""),
+  tagline: z.string().max(240).default(""),
+  brandVoice: z.string().max(500).default(""),
+  yearEstablished: z.string().max(20).default(""),
+  address: z.string().max(500).default(""),
+  city: z.string().max(120).default(""),
+  state: z.string().max(120).default(""),
+  country: z.string().max(120).default(""),
+  mapEmbed: z.string().max(20_000).default(""),
+  email: z.string().email().or(z.literal("")).default(""),
+  phone: z.string().max(80).default(""),
+  whatsapp: z.string().max(80).default(""),
+  workingHours: z.string().max(500).default(""),
+  socials: z.record(z.string().max(80), z.string().url().or(z.literal(""))).default({}),
+  products: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(160),
+        category: z.string().max(120).default(""),
+        price: z.string().max(80).default(""),
+        description: z.string().max(2000).default(""),
+        features: z.array(z.string().max(200)).max(30).default([]),
+        ctaUrl: z.string().max(2048).default(""),
+      }),
+    )
+    .max(200)
+    .default([]),
+});
+
+export const appearanceSchema = z.object({
+  containerWidth: z.string().max(40).default("1200px"),
+  globalCss: z.string().max(200_000).default(""),
+  fonts: z.array(z.string().max(200)).max(20).default([]),
+  defaultHeaderComponent: slug.or(z.literal("")).default(""),
+  defaultFooterComponent: slug.or(z.literal("")).default(""),
+});
+
+export const emailConfigSchema = z.object({
+  provider: z.enum(EMAIL_PROVIDERS).default("none"),
+  fromName: z.string().max(120).default("CFPress"),
+  fromEmail: z.string().email().or(z.literal("")).default(""),
+  replyTo: z.string().email().or(z.literal("")).default(""),
+  apiKey: z.string().max(500).default(""),
+  endpoint: urlValue.default(""),
+  domain: z.string().max(255).default(""),
+  smtpHost: z.string().max(255).default(""),
+  smtpPort: z.coerce.number().int().min(1).max(65_535).default(587),
+  smtpSecure: z.boolean().default(false),
+  smtpUsername: z.string().max(255).default(""),
+  smtpPassword: z.string().max(500).default(""),
+});
+
+export const aiConfigSchema = z.object({
+  provider: z.enum(AI_PROVIDERS).default("workers-ai"),
+  model: z.string().max(200).default("@cf/meta/llama-3.1-8b-instruct"),
+  apiKey: z.string().max(500).default(""),
+  baseUrl: urlValue.default(""),
+  systemPrompt: z.string().max(20_000).default(""),
+});
+
+export const updateConfigSchema = z.object({
+  manifestBaseUrl: urlValue.default("https://codenexium.com"),
+  autoMinor: z.boolean().default(false),
+  cloudflareAccountId: z.string().max(80).default(""),
+  cloudflareApiToken: z.string().max(500).default(""),
+  workerName: z.string().max(160).default(""),
+});
+
+export const securitySettingsSchema = z.object({
+  sessionDays: z.coerce.number().int().min(1).max(365).default(30),
+  canonicalHost: z.string().max(255).default(""),
+});
+
+export const pageInputSchema = z.object({
+  title: z.string().min(1).max(240),
+  slug,
+  path: pathValue,
+  html: z.string().max(MAX_PAGE_BYTES).default(""),
+  css: z.string().max(500_000).default(""),
+  excerpt: z.string().max(1000).default(""),
+  seoTitle: z.string().max(240).default(""),
+  seoDescription: z.string().max(500).default(""),
+  ogImage: z.string().max(2048).default(""),
+  status: z.enum(["draft", "published"]).default("draft"),
+  template: z.enum(["page", "landing", "system"]).default("page"),
+  includeHeader: z.boolean().default(true),
+  includeFooter: z.boolean().default(true),
+  allowScripts: z.boolean().default(false),
+});
+
+export const componentInputSchema = z.object({
+  name: z.string().min(1).max(160),
+  slug,
+  type: z.enum(["header", "footer", "sidebar", "section", "carousel", "breadcrumb", "cta", "custom"]).default("section"),
+  description: z.string().max(1000).default(""),
+  html: z.string().max(MAX_PAGE_BYTES).default(""),
+  css: z.string().max(500_000).default(""),
+  includeInAi: z.boolean().default(true),
+});
+
+export const blogPostInputSchema = z.object({
+  title: z.string().min(1).max(240),
+  slug,
+  path: pathValue,
+  excerpt: z.string().max(1000).default(""),
+  html: z.string().max(MAX_PAGE_BYTES).default(""),
+  css: z.string().max(500_000).default(""),
+  coverMediaId: z.string().max(80).default(""),
+  categoryId: z.string().max(80).default(""),
+  tagIds: z.array(z.string().max(80)).max(30).default([]),
+  status: z.enum(["draft", "published"]).default("draft"),
+  seoTitle: z.string().max(240).default(""),
+  seoDescription: z.string().max(500).default(""),
+  allowScripts: z.boolean().default(false),
+  includeHeader: z.boolean().default(true),
+  includeFooter: z.boolean().default(true),
+});
+
+export const taxonomyInputSchema = z.object({
+  name: z.string().min(1).max(120),
+  slug,
+  description: z.string().max(1000).default(""),
+});
+
+export const galleryInputSchema = z.object({
+  name: z.string().min(1).max(160),
+  slug,
+  description: z.string().max(2000).default(""),
+  layout: z.enum(["grid", "masonry", "carousel", "list"]).default("grid"),
+  items: z
+    .array(
+      z.object({
+        mediaId: z.string().min(1).max(80),
+        caption: z.string().max(500).default(""),
+        sortOrder: z.coerce.number().int().min(0).max(10_000).default(0),
+      }),
+    )
+    .max(200)
+    .default([]),
+});
+
+export const mediaMetadataSchema = z.object({
+  altText: z.string().min(1).max(500),
+  aiDescription: z.string().max(2000).default(""),
+  filename: z.string().min(1).max(255),
+  width: z.coerce.number().int().min(0).max(50_000).default(0),
+  height: z.coerce.number().int().min(0).max(50_000).default(0),
+});
+
+export const mediaUploadSchema = z.object({
+  slug,
+  metadata: mediaMetadataSchema,
+  dataUrl: z
+    .string()
+    .max(Math.ceil((MAX_MEDIA_BYTES * 4) / 3) + 1024)
+    .regex(/^data:image\/(?:webp|png|jpeg);base64,/, "Only WebP, PNG, or JPEG images are accepted"),
+  thumbnailDataUrl: z
+    .string()
+    .max(Math.ceil((MAX_MEDIA_BYTES * 4) / 3) + 1024)
+    .regex(/^data:image\/(?:webp|png|jpeg);base64,/)
+    .optional(),
+});
+
+export const apiKeyInputSchema = z.object({
+  name: z.string().min(1).max(120),
+  scopes: z.array(z.enum(API_SCOPES)).min(1),
+});
+
+export const settingsPatchSchema = z.object({
+  key: z.enum([
+    "site_name",
+    "site_tagline",
+    "site_description",
+    "site_url",
+    "canonical_host",
+    "default_header_component",
+    "default_footer_component",
+    "business_profile",
+    "email_config",
+    "ai_config",
+    "update_config",
+    "appearance",
+    "security",
+  ]),
+  value: z.unknown(),
+});
+
+export const aiGenerateSchema = z.object({
+  kind: z.enum(["page", "component", "plugin", "alt-text", "content"]),
+  prompt: z.string().min(3).max(12_000),
+  context: z.record(z.string(), z.unknown()).default({}),
+  provider: z.enum(AI_PROVIDERS).optional(),
+  model: z.string().max(200).optional(),
+});
+
+export const designTokenSchema = z.object({
+  tokenKey: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),
+  value: z.string().min(1).max(2000),
+  category: z.enum(["color", "font", "layout", "custom"]).default("color"),
+});
+
+export const pluginShortcodeSchema = z.object({
+  name: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),
+  description: z.string().max(1000).default(""),
+  html: z.string().max(MAX_PLUGIN_BYTES).default(""),
+  css: z.string().max(MAX_PLUGIN_BYTES).default(""),
+  js: z.string().max(MAX_PLUGIN_BYTES).default(""),
+});
+
+export const pluginEndpointSchema = z.object({
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("POST"),
+  path: z.string().regex(/^\/[a-z0-9/_-]*$/),
+  auth: z.enum(["public", "admin"]).default("public"),
+  turnstile: z.boolean().default(false),
+  handler: z
+    .discriminatedUnion("type", [
+      z.object({
+        type: z.literal("d1"),
+        operation: z.enum(["select", "insert", "update", "delete"]),
+        table: z.string(),
+        columns: z.array(z.string()).max(50).default([]),
+        where: z.record(z.string(), z.string()).default({}),
+        values: z.record(z.string(), z.unknown()).default({}),
+        limit: z.coerce.number().int().min(1).max(500).default(50),
+        orderBy: z.string().max(80).default(""),
+      }),
+      z.object({
+        type: z.literal("kv"),
+        operation: z.enum(["get", "put", "delete"]),
+        key: z.string().min(1).max(500),
+        value: z.unknown().optional(),
+        ttl: z.coerce.number().int().min(60).max(31_536_000).optional(),
+      }),
+      z.object({
+        type: z.literal("email"),
+        to: z.string().max(320),
+        subject: z.string().max(240),
+        html: z.string().max(100_000),
+      }),
+      z.object({
+        type: z.literal("webhook"),
+        url: z.string().url().max(2048),
+        body: z.record(z.string(), z.unknown()).default({}),
+      }),
+      z.object({
+        type: z.literal("turnstile"),
+        verifyUrl: z.string().url().max(2048).default("https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+      }),
+      z.object({
+        type: z.literal("response"),
+        status: z.coerce.number().int().min(200).max(599).default(200),
+        body: z.unknown().default({ ok: true }),
+      }),
+    ])
+    .default({ type: "response", status: 200, body: { ok: true } }),
+});
+
+export const pluginManifestSchema = z.object({
+  slug,
+  name: z.string().min(1).max(160),
+  version: z.string().regex(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/),
+  author: z.string().max(160).default(""),
+  description: z.string().max(2000).default(""),
+  icon: z.string().max(200).default("puzzle"),
+  licenseKey: z.string().max(500).optional(),
+  sidebarMenu: z
+    .array(
+      z.object({
+        label: z.string().min(1).max(80),
+        icon: z.string().max(80).default("puzzle"),
+        route: z.string().regex(/^\/[a-z0-9/_-]*$/),
+      }),
+    )
+    .max(10)
+    .default([]),
+  schemaSql: z.string().max(MAX_PLUGIN_BYTES).default(""),
+  endpoints: z.array(pluginEndpointSchema).max(100).default([]),
+  shortcodes: z.array(pluginShortcodeSchema).max(50).default([]),
+  adminView: z
+    .discriminatedUnion("type", [
+      z.object({ type: z.literal("none") }),
+      z.object({
+        type: z.literal("schema"),
+        title: z.string().max(160).default("Plugin"),
+        fields: z
+          .array(
+            z.object({
+              name: z.string().max(80),
+              label: z.string().max(120),
+              type: z.enum(["text", "textarea", "number", "checkbox", "select", "email", "url"]),
+              options: z.array(z.string().max(120)).max(50).default([]),
+              required: z.boolean().default(false),
+            }),
+          )
+          .max(100)
+          .default([]),
+        submitEndpoint: z.string().max(500).default(""),
+      }),
+      z.object({
+        type: z.literal("iframe"),
+        url: z.string().url().max(2048),
+        height: z.coerce.number().int().min(200).max(4000).default(720),
+      }),
+    ])
+    .default({ type: "none" }),
+  aiInstructions: z.string().max(4000).default(""),
+  settings: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const pluginInstallSchema = z.object({
+  manifest: pluginManifestSchema,
+  licenseKey: z.string().max(500).default(""),
+  source: z.enum(["upload", "marketplace", "ai"]).default("upload"),
+});
+
+export const licenseVerifySchema = z.object({
+  slug: z.string().min(1).max(120),
+  version: z.string().min(1).max(40),
+  licenseKey: z.string().min(1).max(500),
+  siteUrl: z.string().max(2048),
+});
+
+export const releaseManifestSchema = z.object({
+  version: z.string().min(1).max(40),
+  changelog: z.string().max(20_000).default(""),
+  worker_url: z.string().url(),
+  assets_manifest_url: z.string().url(),
+  migrations: z.array(z.string().max(500)).default([]),
+  sha256: z.object({
+    worker: z.string().regex(/^[a-f0-9]{64}$/i),
+    assets: z.string().regex(/^[a-f0-9]{64}$/i).or(z.literal("")),
+  }),
+  min_version: z.string().max(40).default(""),
+  published_at: z.string().max(80).default(""),
+});
+
+export const updateApplySchema = z.object({
+  manifest: releaseManifestSchema,
+  confirm: z.literal(true),
+});
+
+export const backupRestoreSchema = z.object({
+  archive: z.record(z.string(), z.unknown()),
+  overwrite: z.boolean().default(false),
+});
+
+export const mcpToolCallSchema = z.object({
+  name: z.string().min(1).max(120),
+  arguments: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const previewTokenSchema = z.object({
+  pageId: z.string().min(1).max(80),
+  expiresAt: timestamp,
+});
+
+export type SetupInput = z.infer<typeof setupSchema>;
+export type PageInput = z.infer<typeof pageInputSchema>;
+export type ComponentInput = z.infer<typeof componentInputSchema>;
+export type BlogPostInput = z.infer<typeof blogPostInputSchema>;
+export type GalleryInput = z.infer<typeof galleryInputSchema>;
+export type MediaUploadInput = z.infer<typeof mediaUploadSchema>;
+export type PluginManifest = z.infer<typeof pluginManifestSchema>;
+export type BusinessProfile = z.infer<typeof businessProfileSchema>;
+export type Appearance = z.infer<typeof appearanceSchema>;
+export type EmailConfig = z.infer<typeof emailConfigSchema>;
+export type AiConfig = z.infer<typeof aiConfigSchema>;
+export type UpdateConfig = z.infer<typeof updateConfigSchema>;
+export type ReleaseManifest = z.infer<typeof releaseManifestSchema>;

@@ -1,0 +1,373 @@
+export type Tone = "neutral" | "success" | "danger" | "warning" | "info";
+
+export interface ApiFailurePayload {
+  code: string;
+  message: string;
+  details?: unknown;
+}
+
+export interface SessionInfo {
+  authenticated: boolean;
+  user: { id: string; email: string; name: string; role: "owner" | "admin" } | null;
+  csrf: string | null;
+  setupComplete: boolean;
+  siteName: string;
+  pluginNav: Array<{ slug: string; label: string; icon: string; route: string }>;
+}
+
+export interface ProvidersInfo {
+  passkeys: boolean;
+  email: boolean;
+  emailProvider: string;
+}
+
+export interface DashboardStats {
+  pages: number;
+  posts: number;
+  components: number;
+  media: number;
+  activePlugins: number;
+  users: number;
+  drafts: number;
+}
+
+export interface DashboardData {
+  stats: DashboardStats;
+  activity: Array<{
+    id: string;
+    actor: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    createdAt: string;
+  }>;
+  updates: Array<{ fromVersion: string; toVersion: string; status: string; createdAt: string }>;
+  site: { name: string; tagline: string; url: string };
+}
+
+export interface Paged<T> {
+  items: T[];
+  page: number;
+  perPage: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface PageView {
+  id: string;
+  slug: string;
+  path: string;
+  title: string;
+  html: string;
+  css: string;
+  excerpt: string;
+  seoTitle: string;
+  seoDescription: string;
+  ogImage: string;
+  status: "draft" | "published";
+  template: "page" | "landing" | "system";
+  includeHeader: boolean;
+  includeFooter: boolean;
+  allowScripts: boolean;
+  publishedVersion: number;
+  publishedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface ComponentView {
+  id: string;
+  slug: string;
+  name: string;
+  type: string;
+  description: string;
+  html: string;
+  css: string;
+  includeInAi: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface PostView {
+  id: string;
+  slug: string;
+  path: string;
+  title: string;
+  excerpt: string;
+  html: string;
+  css: string;
+  coverMediaId: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  status: "draft" | "published";
+  seoTitle: string;
+  seoDescription: string;
+  includeHeader: boolean;
+  includeFooter: boolean;
+  allowScripts: boolean;
+  publishedVersion: number;
+  publishedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface TaxonomyView {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+}
+
+export interface GalleryItemView {
+  id?: string;
+  mediaId: string;
+  caption: string;
+  sortOrder: number;
+}
+
+export interface GalleryView {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  layout: "grid" | "masonry" | "carousel" | "list";
+  items: GalleryItemView[];
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface MediaView {
+  id: string;
+  slug: string;
+  filename: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  size_bytes: number;
+  alt_text: string;
+  ai_description: string;
+  url: string;
+  thumbnailUrl: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PluginManifestView {
+  slug: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  icon: string;
+  sidebarMenu: Array<{ label: string; icon: string; route: string }>;
+  schemaSql: string;
+  endpoints: Array<{ method: string; path: string; auth: string; turnstile: boolean }>;
+  shortcodes: Array<{ name: string; description: string; html: string; css: string; js: string }>;
+  adminView:
+    | { type: "none" }
+    | {
+        type: "schema";
+        title: string;
+        fields: Array<{
+          name: string;
+          label: string;
+          type: string;
+          options: string[];
+          required: boolean;
+        }>;
+        submitEndpoint: string;
+      }
+    | { type: "iframe"; url: string; height: number };
+  aiInstructions: string;
+  settings: Record<string, unknown>;
+}
+
+export interface PluginView {
+  id: string;
+  slug: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  status: "active" | "disabled";
+  licenseStatus: string;
+  installedAt: string;
+  updatedAt: string;
+  manifest: PluginManifestView | null;
+}
+
+export interface AppearanceData {
+  tokens: Record<string, string>;
+  appearance: {
+    containerWidth: string;
+    globalCss: string;
+    fonts: string[];
+    defaultHeaderComponent: string;
+    defaultFooterComponent: string;
+  };
+  components: Array<{ id: string; slug: string; name: string; type: string }>;
+}
+
+export interface BusinessProfile {
+  businessType: string;
+  businessName: string;
+  ownerName: string;
+  tagline: string;
+  brandVoice: string;
+  yearEstablished: string;
+  address: string;
+  city: string;
+  state: string;
+  country: string;
+  mapEmbed: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  workingHours: string;
+  socials: Record<string, string>;
+  products: Array<{
+    name: string;
+    category: string;
+    price: string;
+    description: string;
+    features: string[];
+    ctaUrl: string;
+  }>;
+}
+
+export interface EmailConfigView {
+  provider: string;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+  apiKey: string;
+  endpoint: string;
+  domain: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUsername: string;
+  smtpPassword: string;
+}
+
+export interface AiConfigView {
+  provider: "workers-ai" | "openai" | "anthropic";
+  model: string;
+  apiKey: string;
+  baseUrl: string;
+  systemPrompt: string;
+}
+
+export interface UpdateConfigView {
+  manifestBaseUrl: string;
+  autoMinor: boolean;
+  cloudflareAccountId: string;
+  cloudflareApiToken: string;
+  workerName: string;
+}
+
+export interface SecuritySettingsView {
+  sessionDays: number;
+  canonicalHost: string;
+}
+
+export interface SettingsData {
+  site: { name: string; tagline: string; description: string; url: string };
+  business: BusinessProfile;
+  email: EmailConfigView;
+  ai: AiConfigView;
+  update: UpdateConfigView;
+  security: SecuritySettingsView;
+  appearance: AppearanceData["appearance"];
+  tokens: Record<string, string>;
+  recoveryRemaining: number;
+  capabilities: { ai: boolean; email: boolean; marketplace: string };
+}
+
+export interface ApiKeyView {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  revoked: boolean;
+  createdAt: string | null;
+}
+
+export interface ActivityItem {
+  id: string;
+  actor: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  detail: unknown;
+  ip: string;
+  createdAt: string;
+}
+
+export interface BackupItem {
+  id: string;
+  kind: string;
+  status: string;
+  sizeBytes: number;
+  createdAt: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface UpdateHistoryItem {
+  id: string;
+  fromVersion: string;
+  toVersion: string;
+  status: string;
+  changelog: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ReleaseManifestView {
+  version: string;
+  changelog: string;
+  worker_url: string;
+  assets_manifest_url: string;
+  migrations: string[];
+  sha256: { worker: string; assets: string };
+  min_version: string;
+  published_at: string;
+}
+
+export interface UpdateCheckView {
+  currentVersion: string;
+  updateAvailable: boolean;
+  updateType: "major" | "minor" | "patch" | "none";
+  manifest: ReleaseManifestView;
+  manifestUrl?: string;
+}
+
+export interface UpdateStatusView {
+  currentVersion: string;
+  manifestUrl: string;
+  autoMinor: boolean;
+  cloudflareConfigured: boolean;
+  workerName: string;
+  history: UpdateHistoryItem[];
+}
+
+export interface AiGenerationResult {
+  generationId: string;
+  kind: string;
+  provider: string;
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+  result: Record<string, unknown>;
+  created: Record<string, unknown> | null;
+}
+
+export interface RevisionView {
+  id: string;
+  title: string;
+  html: string;
+  css: string;
+  revisionNumber: number;
+  createdAt: string;
+}
