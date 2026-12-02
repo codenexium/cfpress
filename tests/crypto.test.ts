@@ -1,11 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   base64ToBytes,
   base64UrlDecode,
   base64UrlEncode,
   constantTimeEqual,
-  decryptSecret,
-  encryptSecret,
   escapeAttribute,
   escapeHtml,
   randomId,
