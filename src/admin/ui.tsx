@@ -211,20 +211,23 @@ export function Toggle({
   onChange,
   label,
   hint,
+  disabled,
 }: {
   checked: boolean;
   onChange: (value: boolean) => void;
   label: string;
   hint?: string;
+  disabled?: boolean;
 }) {
   return (
-    <label className="toggle-row">
+    <label className="toggle-row" style={{ opacity: disabled ? 0.6 : 1, pointerEvents: disabled ? "none" : "auto" }}>
       <button
         type="button"
         role="switch"
         aria-checked={checked}
         className={`toggle ${checked ? "is-on" : ""}`}
-        onClick={() => onChange(!checked)}
+        onClick={() => !disabled && onChange(!checked)}
+        disabled={disabled}
       >
         <span className="toggle-knob" />
       </button>

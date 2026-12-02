@@ -2,6 +2,33 @@ import { migrations } from "./generated-migrations";
 
 const migrationRuns = new WeakMap<D1Database, Promise<void>>();
 
+function stripSqlComments(sql: string): string {
+  return sql
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("--") && line.trim() !== "")
+    .join("\n");
+}
+
+function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = "";
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  for (let i = 0; i < sql.length; i++) {
+    const char = sql[i];
+    if (char === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
+    else if (char === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
+    else if (char === ";" && !inSingleQuote && !inDoubleQuote) {
+      statements.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (current.trim()) statements.push(current.trim());
+  return statements.filter((s) => s.length > 0);
+}
+
 async function applyMigrations(db: D1Database): Promise<void> {
   await db
     .prepare(
@@ -19,7 +46,11 @@ async function applyMigrations(db: D1Database): Promise<void> {
 
   for (const migration of migrations) {
     if (done.has(migration.name)) continue;
-    await db.exec(migration.sql);
+    const cleanSql = stripSqlComments(migration.sql);
+    const statements = splitSqlStatements(cleanSql);
+    for (const stmt of statements) {
+      await db.prepare(stmt).run();
+    }
     await db
       .prepare("INSERT OR REPLACE INTO _cfpress_migrations (version, applied_at) VALUES (?, ?)")
       .bind(migration.name, Date.now())

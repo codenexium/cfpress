@@ -17,6 +17,7 @@ import type {
   ReleaseManifestView,
   SettingsData,
   UpdateCheckView,
+  UpdateConfigView,
   UpdateStatusView,
 } from "../types";
 import { useAsync } from "../hooks";
@@ -778,9 +779,108 @@ function BackupSettings() {
 
 /* --------------------------------- updates -------------------------------- */
 
+function UpdateConfigForm({ config, onSaved }: { config: UpdateConfigView; onSaved: () => void }) {
+  const { notify } = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [form, setForm] = useState({
+    manifestBaseUrl: config.manifestBaseUrl,
+    autoMinor: config.autoMinor,
+    cloudflareAccountId: config.cloudflareAccountId,
+    cloudflareApiToken: "",
+    workerName: config.workerName,
+  });
+  const tokenConfigured = config.cloudflareApiToken !== "" && config.cloudflareApiToken !== "••••••••";
+
+  async function save() {
+    setBusy("save");
+    try {
+      const body = {
+        manifestBaseUrl: form.manifestBaseUrl,
+        autoMinor: form.autoMinor,
+        cloudflareAccountId: form.cloudflareAccountId,
+        cloudflareApiToken: form.cloudflareApiToken && form.cloudflareApiToken !== "••••••••" ? form.cloudflareApiToken : config.cloudflareApiToken,
+        workerName: form.workerName,
+      };
+      await api("/api/admin/settings/update", { method: "PUT", body });
+      notify("Update configuration saved", "success");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card title="Auto-update configuration" description="Enable automatic minor/patch updates and configure Cloudflare deployment for the self-updater.">
+      <Field label="Manifest base URL">
+        <TextInput
+          value={form.manifestBaseUrl}
+          onChange={(e) => setForm({ ...form, manifestBaseUrl: e.target.value })}
+          placeholder="https://codenexium.com"
+          disabled={busy === "save"}
+        />
+        <p className="small muted">Base URL for release.json and artifact downloads (default: https://codenexium.com)</p>
+      </Field>
+      <Field label="Auto minor/patch updates">
+        <Toggle
+          checked={form.autoMinor}
+          onChange={(checked) => setForm({ ...form, autoMinor: checked })}
+          label="Enable"
+          hint="Automatically install minor & security patch releases via daily Cron"
+          disabled={busy === "save"}
+        />
+      </Field>
+      <Field label="Cloudflare Account ID">
+        <TextInput
+          value={form.cloudflareAccountId}
+          onChange={(e) => setForm({ ...form, cloudflareAccountId: e.target.value })}
+          placeholder="abc123..."
+          disabled={busy === "save"}
+        />
+        <p className="small muted">Required for automated deployments via Workers REST API</p>
+      </Field>
+      <Field label="Cloudflare API Token">
+        {tokenConfigured ? (
+          <div className="row" style={{ alignItems: "center", gap: "0.5rem" }}>
+            <Badge tone="success">Token configured</Badge>
+            <Button variant="ghost" size="sm" onClick={() => setForm({ ...form, cloudflareApiToken: "" })} disabled={busy === "save"}>
+              Change
+            </Button>
+          </div>
+        ) : (
+          <TextInput
+            type="password"
+            value={form.cloudflareApiToken}
+            onChange={(e) => setForm({ ...form, cloudflareApiToken: e.target.value })}
+            placeholder="Enter API token (starts with cf_...)"
+            disabled={busy === "save"}
+          />
+        )}
+        <p className="small muted">Token with Account &gt; Workers Scripts &gt; Edit permissions. Value is encrypted at rest.</p>
+      </Field>
+      <Field label="Worker name">
+        <TextInput
+          value={form.workerName}
+          onChange={(e) => setForm({ ...form, workerName: e.target.value })}
+          placeholder="cfpress"
+          disabled={busy === "save"}
+        />
+        <p className="small muted">The name of the Worker to deploy (defaults to the Worker name in wrangler.jsonc)</p>
+      </Field>
+      <div className="row" style={{ marginTop: "0.75rem", justifyContent: "flex-end" }}>
+        <Button variant="primary" onClick={save} disabled={busy === "save"}>
+          {busy === "save" ? "Saving…" : "Save configuration"}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
 function UpdateSettings() {
   const { notify } = useToast();
   const status = useAsync(() => api<UpdateStatusView>("/api/admin/update"));
+  const settings = useAsync(() => api<SettingsData>("/api/admin/settings"), []);
   const [check, setCheck] = useState<UpdateCheckView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [customUrl, setCustomUrl] = useState("");
@@ -848,9 +948,13 @@ function UpdateSettings() {
   if (status.loading && !status.data) return <Spinner label="Loading update status" />;
   if (status.error) return <ErrorState message={status.error} onRetry={status.reload} />;
   if (!status.data) return null;
+  if (settings.loading && !settings.data) return <Spinner label="Loading settings" />;
+  if (settings.error) return <ErrorState message={settings.error} onRetry={settings.reload} />;
+  if (!settings.data) return null;
 
   return (
     <>
+      <UpdateConfigForm config={settings.data.update} onSaved={() => { status.reload(); settings.reload(); }} />
       <Card title="Update status">
         <div className="row" style={{ justifyContent: "space-between", marginBottom: "0.75rem" }}>
           <div>

@@ -7,7 +7,6 @@
     "src/worker/**/*.ts",
     "src/shared/**/*.ts",
     "src/types/**/*.d.ts",
-    "tests/**/*.ts",
     "vitest.config.ts"
   ]
 }

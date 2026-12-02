@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    name: Build worker + assets
+    name: Build release bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
       - run: pnpm migrations:generate
-      - run: pnpm build
+      - run: pnpm build:release
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -41,46 +41,21 @@ jobs:
         with:
           name: dist
           path: dist
-      - name: Compute checksums
-        id: sha
+      - name: Verify checksums
         run: |
-          WORKER_SHA=$(sha256sum dist/worker.mjs | cut -d' ' -f1)
-          ASSETS_SHA=$(sha256sum dist/admin/assets/index-*.js | cut -d' ' -f1 || echo "")
-          echo "worker=$WORKER_SHA" >> $GITHUB_OUTPUT
-          echo "assets=$ASSETS_SHA" >> $GITHUB_OUTPUT
-      - name: Extract migrations
-        id: mig
-        run: |
-          MIGS=$(ls migrations/*.sql | sed 's|migrations/||' | jq -R . | jq -s .)
-          echo "migrations=$MIGS" >> $GITHUB_OUTPUT
-      - name: Generate release.json
-        id: manifest
-        run: |
-          VERSION=${GITHUB_REF_NAME#v}
-          cat > release.json <<EOF
-          {
-            "version": "$VERSION",
-            "changelog": "See GitHub releases for details.",
-            "worker_url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/worker.mjs",
-            "assets_manifest_url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/assets.json",
-            "migrations": ${{ steps.mig.outputs.migrations }},
-            "sha256": {
-              "worker": "${{ steps.sha.outputs.worker }}",
-              "assets": "${{ steps.sha.outputs.assets }}"
-            },
-            "min_version": "0.1.0",
-            "published_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          }
-          EOF
-          cat release.json
+          sha256sum -c dist/SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/worker.mjs
-            dist/admin/assets/index-*.js
-            dist/admin/assets/index-*.css
-            release.json
+            dist/assets.json
+            dist/release.json
+            dist/SHA256SUMS.txt
+            dist/admin/index.html
+            dist/admin/assets/*.js
+            dist/admin/assets/*.css
+            dist/admin/assets/*.map
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

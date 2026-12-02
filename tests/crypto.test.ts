@@ -4,12 +4,16 @@ import {
   base64UrlDecode,
   base64UrlEncode,
   constantTimeEqual,
+  decryptSecret,
+  encryptSecret,
   escapeAttribute,
   escapeHtml,
   randomId,
   sha256Base64Url,
   sha256Hex,
 } from "../src/worker/lib/crypto";
+
+const TEST_ENV = { CFPRESS_ENCRYPTION_KEY: "dGVzdC1rZXktMTIzNDU2Nzg5MGFiY2RlZg==" } as unknown as import("../src/worker/env").Env; // 32 bytes base64
 
 describe("crypto", () => {
   it("round-trips base64url encoding", () => {
@@ -53,5 +57,35 @@ describe("crypto", () => {
       "&lt;script&gt;&quot;x&quot;&amp;&#39;y&#39;&lt;/script&gt;",
     );
     expect(escapeAttribute("a`b")).toBe("a&#96;b");
+  });
+
+  it("encrypts and decrypts secrets with AES-GCM", async () => {
+    const ciphertext = await encryptSecret(TEST_ENV, "super-secret");
+    expect(ciphertext.startsWith("v1.")).toBe(true);
+    expect(ciphertext).not.toContain("super-secret");
+    const plaintext = await decryptSecret(TEST_ENV, ciphertext);
+    expect(plaintext).toBe("super-secret");
+  });
+
+  it("detects tampering in AES-GCM ciphertext", async () => {
+    const ciphertext = await encryptSecret(TEST_ENV, "super-secret");
+    // Flip a bit in the ciphertext (after the "v1." prefix, in the base64url payload)
+    const tampered = ciphertext.slice(0, 5) + "X" + ciphertext.slice(6);
+    await expect(decryptSecret(TEST_ENV, tampered)).rejects.toThrow();
+  });
+
+  it("rejects ciphertext with wrong key", async () => {
+    const ciphertext = await encryptSecret(TEST_ENV, "super-secret");
+    const wrongEnv = { CFPRESS_ENCRYPTION_KEY: "ZGlmZmVyZW50LWtleS0xMjM0NTY3ODkwYWJjZGVm" };
+    await expect(decryptSecret(wrongEnv, ciphertext)).rejects.toThrow();
+  });
+
+  it("handles malformed ciphertext gracefully", async () => {
+    // Non-v1 values are returned as-is (backwards compat for unencrypted secrets)
+    await expect(decryptSecret(TEST_ENV, "not-a-valid-ciphertext")).resolves.toBe("not-a-valid-ciphertext");
+    await expect(decryptSecret(TEST_ENV, "")).resolves.toBe("");
+    // v1 with invalid parts throws
+    await expect(decryptSecret(TEST_ENV, "v1.invalid")).rejects.toThrow();
+    await expect(decryptSecret(TEST_ENV, "v1..")).rejects.toThrow();
   });
 });
