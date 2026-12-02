@@ -63,13 +63,17 @@ async function applyMigrations(db: D1Database): Promise<void> {
  * normal requests do not pay for migration checks.
  */
 export function ensureMigrations(db: D1Database): Promise<void> {
-  const existing = migrationRuns.get(db);
-  if (existing) return existing;
+  // WeakMap requires object keys; guard against edge cases (e.g. test doubles)
+  const isObj = (typeof db === "object" && db !== null);
+  if (isObj) {
+    const existing = migrationRuns.get(db);
+    if (existing) return existing;
+  }
   const run = applyMigrations(db).catch((error) => {
-    migrationRuns.delete(db);
+    if (isObj) migrationRuns.delete(db);
     throw error;
   });
-  migrationRuns.set(db, run);
+  if (isObj) migrationRuns.set(db, run);
   return run;
 }
 

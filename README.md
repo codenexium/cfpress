@@ -79,13 +79,22 @@ tests/             # vitest (workers pool)
 ```bash
 pnpm dev              # wrangler dev + admin build
 pnpm build            # migrations + admin build
+pnpm build:release    # full release bundle (worker.mjs + assets.json + release.json + SHA256SUMS.txt)
 pnpm deploy           # migrate remote D1 + wrangler deploy
 pnpm typecheck        # worker + admin TypeScript
-pnpm test             # vitest (workers pool)
+pnpm test             # vitest (unit + E2E via @cloudflare/vitest-pool-workers)
 pnpm db:migrate:local # local D1 migrations
 pnpm db:migrate:remote# remote D1 migrations
 pnpm format           # prettier
 ```
+
+---
+
+## Documentation
+
+- [Deployment](docs/deployment.md) — 1-click Deploy to Cloudflare, custom domain DNS, cache rules
+- [Plugin Specification](docs/plugin-spec.md) — `cfpress-plugin.json` schema, `plg_*` SQL rules, shortcodes, marketplace contract
+- [Security](docs/security.md) — passkeys, recovery codes, encryption keys, auto-update token scopes
 
 ---
 

@@ -19,7 +19,7 @@ export class TagSyntaxError extends Error {
 }
 
 const TAG_PATTERN = /\{\{\s*([^{}]+?)\s*\}\}/g;
-const SAFE_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/;
+const SAFE_KEY = /^[a-zA-Z0-9][a-zA-Z0-9._/:-]*$/;
 
 function parseBody(body: string, raw: string): { kind: TagKind; key: string } {
   const separator = body.includes(":") ? ":" : body.includes(".") ? "." : "";

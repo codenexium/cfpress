@@ -23,8 +23,9 @@
     "typecheck": "pnpm migrations:generate && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.admin.json --noEmit",
     "typecheck:worker": "pnpm migrations:generate && tsc -p tsconfig.worker.json --noEmit",
     "typecheck:admin": "tsc -p tsconfig.admin.json --noEmit",
-    "test": "pnpm migrations:generate && vitest run",
+    "test": "pnpm migrations:generate && pnpm build:admin && vitest run",
     "test:watch": "pnpm migrations:generate && vitest",
+    "test:e2e": "pnpm migrations:generate && pnpm build:admin && vitest run tests/e2e.test.ts",
     "cf-typegen": "wrangler types",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
