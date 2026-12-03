@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Eye } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { AiGenerationResult, ComponentView, Paged } from "../types";
 import { useAsync, useDebounced } from "../hooks";
@@ -220,6 +220,8 @@ function ComponentEditor({ id }: { id: string }) {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dryRunHtml, setDryRunHtml] = useState<string | null>(null);
+  const [dryRunErrors, setDryRunErrors] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -281,6 +283,19 @@ function ComponentEditor({ id }: { id: string }) {
     }
   }
 
+  async function dryRun() {
+    setBusy(true);
+    try {
+      const result = await api<{ html: string | null; warnings: string[]; errors: string[] }>(`/api/admin/components/${id}/dry-run`, { method: "POST" });
+      setDryRunHtml(result.html ?? null);
+      setDryRunErrors([...(result.warnings ?? []), ...(result.errors ?? [])]);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function generate(event: FormEvent) {
     event.preventDefault();
     if (!aiPrompt.trim()) return;
@@ -331,6 +346,13 @@ function ComponentEditor({ id }: { id: string }) {
             <Button icon={<ArrowLeft size={15} />} onClick={() => navigate("/admin/components")}>
               Back
             </Button>
+            {!isNew ? (
+              <>
+                <Button icon={<Eye size={15} />} onClick={() => void dryRun()} disabled={busy}>
+                  {busy ? "Checking…" : "Dry run"}
+                </Button>
+              </>
+            ) : null}
             <Button variant="primary" icon={<Save size={15} />} onClick={() => void save()} disabled={saving}>
               {saving ? "Saving…" : "Save"}
             </Button>
@@ -433,6 +455,37 @@ function ComponentEditor({ id }: { id: string }) {
             placeholder="A testimonial section with three quotes and a subtle border."
           />
         </Field>
+      </Modal>
+
+      <Modal
+        open={Boolean(dryRunHtml)}
+        title="Dry run results"
+        onClose={() => { setDryRunHtml(null); setDryRunErrors([]); }}
+        wide
+      >
+        {dryRunErrors.length > 0 ? (
+          <div className="stack" style={{ gap: "0.75rem" }}>
+            <div className="card tone-danger" style={{ padding: "1rem", borderRadius: "6px", background: "var(--cf-danger)", color: "white" }}>
+              <strong style={{ display: "block", marginBottom: "0.5rem" }}>Render would fail</strong>
+              <ul style={{ margin: 0, paddingLeft: "1.25rem", fontSize: "0.9rem" }}>
+                {dryRunErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+            {dryRunHtml ? (
+              <div>
+                <p className="small muted">Partial render below:</p>
+                <iframe title="Component preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "50vh", border: "1px solid var(--cf-border)", borderRadius: "6px" }} />
+              </div>
+            ) : null}
+          </div>
+        ) : dryRunHtml ? (
+          <div>
+            <p className="small muted">No issues found.</p>
+            <iframe title="Component preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "50vh", border: 0 }} />
+          </div>
+        ) : null}
       </Modal>
 
       <ConfirmDialog

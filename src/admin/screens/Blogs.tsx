@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, Eye, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { ArrowLeft, Eye, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { AiGenerationResult, Paged, PostView, TaxonomyView } from "../types";
 import { useAsync, useDebounced } from "../hooks";
@@ -420,6 +420,8 @@ function PostEditor({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [dryRunHtml, setDryRunHtml] = useState<string | null>(null);
+  const [dryRunErrors, setDryRunErrors] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
@@ -520,6 +522,19 @@ function PostEditor({ id }: { id: string }) {
     }
   }
 
+  async function dryRun() {
+    setBusy("dry-run");
+    try {
+      const result = await api<{ html: string | null; warnings: string[]; errors: string[] }>(`/api/admin/blogs/${id}/dry-run`, { method: "POST" });
+      setDryRunHtml(result.html ?? null);
+      setDryRunErrors([...(result.warnings ?? []), ...(result.errors ?? [])]);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function remove() {
     try {
       await api(`/api/admin/blogs/${id}`, { method: "DELETE" });
@@ -586,9 +601,14 @@ function PostEditor({ id }: { id: string }) {
               Back
             </Button>
             {!isNew ? (
-              <Button icon={<Eye size={15} />} onClick={() => void preview()} disabled={busy === "preview"}>
-                Preview
-              </Button>
+              <>
+                <Button icon={<Eye size={15} />} onClick={() => void preview()} disabled={busy === "preview"}>
+                  Preview
+                </Button>
+                <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy === "dry-run"}>
+                  {busy === "dry-run" ? "Checking…" : "Dry run"}
+                </Button>
+              </>
             ) : null}
             <Button variant="primary" icon={<Save size={15} />} onClick={() => void save()} disabled={saving}>
               {saving ? "Saving…" : "Save"}
@@ -738,6 +758,37 @@ function PostEditor({ id }: { id: string }) {
 
       <Modal open={Boolean(previewUrl)} title="Preview" onClose={() => setPreviewUrl(null)} wide>
         {previewUrl ? <iframe title="Post preview" src={previewUrl} style={{ width: "100%", height: "70vh", border: 0 }} /> : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(dryRunHtml)}
+        title="Dry run results"
+        onClose={() => { setDryRunHtml(null); setDryRunErrors([]); }}
+        wide
+      >
+        {dryRunErrors.length > 0 ? (
+          <div className="stack" style={{ gap: "0.75rem" }}>
+            <div className="card tone-danger" style={{ padding: "1rem", borderRadius: "6px", background: "var(--cf-danger)", color: "white" }}>
+              <strong style={{ display: "block", marginBottom: "0.5rem" }}>Publish would fail</strong>
+              <ul style={{ margin: 0, paddingLeft: "1.25rem", fontSize: "0.9rem" }}>
+                {dryRunErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+            {dryRunHtml ? (
+              <div>
+                <p className="small muted">Partial render below (errors above would still block publish):</p>
+                <iframe title="Dry run preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "50vh", border: "1px solid var(--cf-border)", borderRadius: "6px" }} />
+              </div>
+            ) : null}
+          </div>
+        ) : dryRunHtml ? (
+          <div>
+            <p className="small muted">No issues found. Publish should succeed.</p>
+            <iframe title="Dry run preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "70vh", border: 0 }} />
+          </div>
+        ) : null}
       </Modal>
 
       <Modal
