@@ -21,6 +21,16 @@ export class RenderError extends Error {
   }
 }
 
+// Strip unresolved {{designTokens.X}} / {{appearance.X}} template references
+// (emitted by some AI providers), including malformed/unclosed forms such as
+// {{designTokens.primary]]], so they never reach the tag parser as unknown or
+// unclosed tags. Replace with the corresponding CSS variable.
+export function stripTemplateTokens(html: string): string {
+  return html
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g, "var(--cf-$2)")
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ");
+}
+
 interface PluginManifestView {
   slug: string;
   name: string;
@@ -159,7 +169,7 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         if (state.stack.includes(component.slug)) {
           throw new RenderError(`Component cycle detected: ${[...state.stack, component.slug].join(" -> ")}`);
         }
-        if (component.css) state.css.push(component.css);
+        if (component.css) state.css.push(stripTemplateTokens(component.css));
         state.stack.push(component.slug);
         output += await resolveTags(state, component.html, depth + 1);
         state.stack.pop();
@@ -291,18 +301,18 @@ export async function renderPageDocument(
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
       state.stack.push(component.slug);
-      body = `${await resolveTags(state, component.html)}${body}`;
+      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
       state.stack.pop();
-      if (component.css) state.css.push(component.css);
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
   if (page.include_footer && appearance.defaultFooterComponent) {
     const component = state.components.get(appearance.defaultFooterComponent);
     if (component) {
       state.stack.push(component.slug);
-      body = `${body}${await resolveTags(state, component.html)}`;
+      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html))}`;
       state.stack.pop();
-      if (component.css) state.css.push(component.css);
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
 
@@ -371,15 +381,15 @@ export async function renderBlogIndex(
   if (appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
-      body = `${await resolveTags(state, component.html)}${body}`;
-      if (component.css) state.css.push(component.css);
+      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
   if (appearance.defaultFooterComponent) {
     const component = state.components.get(appearance.defaultFooterComponent);
     if (component) {
-      body = `${body}${await resolveTags(state, component.html)}`;
-      if (component.css) state.css.push(component.css);
+      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html))}`;
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
 
@@ -418,15 +428,15 @@ export async function renderBlogPost(
   if (post.include_header && appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
-      body = `${await resolveTags(state, component.html)}${body}`;
-      if (component.css) state.css.push(component.css);
+      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
   if (post.include_footer && appearance.defaultFooterComponent) {
     const component = state.components.get(appearance.defaultFooterComponent);
     if (component) {
       body = `${body}${await resolveTags(state, component.html)}`;
-      if (component.css) state.css.push(component.css);
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
   if (!post.allow_scripts) body = stripActiveContent(body);
