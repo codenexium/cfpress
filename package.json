@@ -10,6 +10,16 @@
   "engines": {
     "node": ">=20"
   },
+  "cloudflare": {
+    "bindings": {
+      "SETUP_TOKEN": {
+        "description": "One-time token for `/admin/setup`. Generate with `node -e \"console.log(crypto.randomUUID()+crypto.randomUUID())\"`."
+      },
+      "CFPRESS_ENCRYPTION_KEY": {
+        "description": "32-byte base64 key used to encrypt provider credentials at rest. Generate with `node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"`."
+      }
+    }
+  },
   "scripts": {
     "dev": "pnpm build:admin && wrangler dev",
     "dev:worker": "wrangler dev",
