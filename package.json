@@ -13,7 +13,7 @@
   "cloudflare": {
     "bindings": {
       "SETUP_TOKEN": {
-        "description": "One-time token for `/admin/setup`. Generate with `node -e \"console.log(crypto.randomUUID()+crypto.randomUUID())\"`."
+        "description": "One-time token for `/admin/setup`. Generate with `node -e \"console.log(require('crypto').randomUUID()+require('crypto').randomUUID())\"`."
       },
       "CFPRESS_ENCRYPTION_KEY": {
         "description": "32-byte base64 key used to encrypt provider credentials at rest. Generate with `node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"`."

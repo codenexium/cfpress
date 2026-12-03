@@ -55,7 +55,7 @@ import {
   siteTagline,
   siteUrl,
 } from "../services/settings";
-import { replaceRecoveryCodes, remainingRecoveryCodes } from "../services/challenges";
+import { recoveryMetadata, replaceRecoveryCodes, remainingRecoveryCodes } from "../services/challenges";
 import { sendTestEmail } from "../services/email";
 import { encryptSecret } from "../lib/crypto";
 
@@ -901,7 +901,8 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
 
   // Settings
   app.get("/api/admin/settings", async (c) => {
-    const [business, email, ai, update, security, appearance, tokens, recoveryRemaining] = await Promise.all([
+    const userId = c.get("user")?.id ?? "";
+    const [business, email, ai, update, security, appearance, tokens, recoveryRemaining, recoveryMeta, passkeys] = await Promise.all([
       getBusinessProfile(c.env),
       getEmailConfig(c.env),
       getAiConfig(c.env),
@@ -909,7 +910,14 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
       getSecuritySettings(c.env),
       getAppearance(c.env),
       designTokens(c.env),
-      remainingRecoveryCodes(c.env, c.get("user")?.id ?? ""),
+      remainingRecoveryCodes(c.env, userId),
+      recoveryMetadata(c.env),
+      all<{ id: string; name: string; created_at: number; last_used_at: number | null; registered_ip: string }>(
+        c.env.DB,
+        `SELECT id, name, created_at, last_used_at, registered_ip
+         FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at DESC`,
+        userId,
+      ),
     ]);
     return ok(c, {
       site: {
@@ -929,6 +937,14 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
       appearance,
       tokens,
       recoveryRemaining,
+      recoveryMeta,
+      passkeys: passkeys.map((passkey) => ({
+        id: passkey.id,
+        name: passkey.name || "Passkey",
+        createdAt: passkey.created_at,
+        lastUsedAt: passkey.last_used_at,
+        ip: passkey.registered_ip,
+      })),
       capabilities: { ai: Boolean(c.env.AI), email: Boolean(c.env.EMAIL), marketplace: c.env.MARKETPLACE_BASE_URL ?? "https://codenexium.com" },
     });
   });
@@ -1028,7 +1044,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     recoverySchema.parse(await c.req.json());
     const user = c.get("user");
     if (!user) throw new AppError(401, "unauthorized", "Authentication required");
-    const codes = await replaceRecoveryCodes(c.env, user.id);
+    const codes = await replaceRecoveryCodes(c.env, user.id, requestIp(c));
     await logActivity(c.env, {
       actorId: user.id,
       actorEmail: user.email,

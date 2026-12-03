@@ -51,6 +51,7 @@ const passkeyLoginVerifySchema = z.object({
 const passkeyRegisterVerifySchema = z.object({
   challengeId: z.string().min(1).max(80),
   response: z.record(z.string(), z.unknown()),
+  name: z.string().max(80).default("Passkey"),
 });
 
 function origin(c: { req: { url: string } }): { origin: string; rpID: string } {
@@ -293,8 +294,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     await run(
       c.env.DB,
       `INSERT INTO webauthn_credentials
-        (id, user_id, credential_id, public_key, counter, transports, device_type, backed_up, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, user_id, credential_id, public_key, counter, transports, device_type, backed_up, name, registered_ip, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       crypto.randomUUID(),
       user.id,
       info.id,
@@ -303,6 +304,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       JSON.stringify(info.transports ?? []),
       verification.registrationInfo.credentialDeviceType,
       verification.registrationInfo.credentialBackedUp ? 1 : 0,
+      body.name.trim() || "Passkey",
+      requestIp(c),
       now(),
     );
     await logActivity(c.env, { actorId: user.id, actorEmail: user.email, action: "auth.passkey.add", ip: requestIp(c) });

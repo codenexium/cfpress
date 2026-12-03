@@ -209,4 +209,54 @@ describe("CFPress E2E integration", () => {
       expect(html).toContain("<div id=\"root\"></div>");
     }
   });
+
+  it("Settings payload includes recovery metadata and passkeys", async () => {
+    const res = await SELF.fetch("http://localhost/api/admin/settings", {
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.ok).toBe(true);
+    expect(data.data.recoveryMeta).toBeDefined();
+    expect(data.data.recoveryMeta.generatedAt).toBeNull();
+    expect(Array.isArray(data.data.passkeys)).toBe(true);
+    expect(data.data.passkeys).toEqual([]);
+    expect(data.data.recoveryRemaining).toBe(0);
+  });
+
+  it("AI model list returns Workers AI models", async () => {
+    const res = await SELF.fetch(
+      "http://localhost/api/admin/ai/models?provider=workers-ai",
+      { headers: authHeaders(csrfToken, sessionCookie) },
+    );
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.ok).toBe(true);
+    expect(data.data.provider).toBe("workers-ai");
+    expect(Array.isArray(data.data.models)).toBe(true);
+    expect(data.data.models.length).toBeGreaterThan(0);
+    expect(data.data.models.some((m) => m.id === "@cf/google/gemma-4-26b-a4b-it")).toBe(true);
+  });
+
+  it("Recovery codes regenerate and expose metadata", async () => {
+    const res = await SELF.fetch("http://localhost/api/admin/recovery-codes", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.ok).toBe(true);
+    expect(Array.isArray(data.data.codes)).toBe(true);
+    expect(data.data.codes.length).toBe(10);
+
+    // Settings should now reflect the generated set.
+    const settingsRes = await SELF.fetch("http://localhost/api/admin/settings", {
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    const settings = await settingsRes.json();
+    expect(settings.data.recoveryMeta.generatedAt).not.toBeNull();
+    expect(typeof settings.data.recoveryMeta.ip).toBe("string");
+    expect(settings.data.recoveryRemaining).toBe(10);
+  });
 });

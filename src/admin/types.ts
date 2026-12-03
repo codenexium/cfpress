@@ -251,11 +251,31 @@ export interface EmailConfigView {
 }
 
 export interface AiConfigView {
-  provider: "workers-ai" | "openai" | "anthropic";
+  provider: "workers-ai" | "openai" | "anthropic" | "gemini";
   model: string;
   apiKey: string;
   baseUrl: string;
   systemPrompt: string;
+}
+
+export interface AiModelView {
+  id: string;
+  label: string;
+  createdAt: string | null;
+}
+
+export interface RecoveryMetadataView {
+  generatedAt: number | null;
+  ip: string;
+  count: number;
+}
+
+export interface PasskeyView {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  ip: string;
 }
 
 export interface UpdateConfigView {
@@ -281,6 +301,8 @@ export interface SettingsData {
   appearance: AppearanceData["appearance"];
   tokens: Record<string, string>;
   recoveryRemaining: number;
+  recoveryMeta: RecoveryMetadataView;
+  passkeys: PasskeyView[];
   capabilities: { ai: boolean; email: boolean; marketplace: string };
 }
 

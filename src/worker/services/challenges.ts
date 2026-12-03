@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { randomId, sha256Hex } from "../lib/crypto";
-import { first, now, run } from "../db/client";
+import { first, getSetting, now, run, setSetting } from "../db/client";
 
 export type ChallengeKind = "magic" | "otp" | "passkey-register" | "passkey-login" | "recovery";
 
@@ -110,30 +110,64 @@ export function recoveryCode(): string {
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`;
 }
 
-export async function replaceRecoveryCodes(env: Env, userId: string): Promise<string[]> {
-  await run(env.DB, "DELETE FROM recovery_codes WHERE user_id = ?", userId);
+interface RecoveryCodeMetadata {
+  generatedAt: number;
+  ip: string;
+  generation: string;
+  count: number;
+}
+
+async function latestGeneration(env: Env, userId: string): Promise<string> {
+  const row = await first<{ generation: string }>(
+    env.DB,
+    `SELECT generation FROM recovery_codes
+     WHERE user_id = ? AND generation <> ''
+     ORDER BY created_at DESC LIMIT 1`,
+    userId,
+  );
+  return row?.generation ?? "";
+}
+
+export async function replaceRecoveryCodes(env: Env, userId: string, ip = ""): Promise<string[]> {
+  const generation = randomId("rcg");
+  const createdAt = now();
   const codes = Array.from({ length: 10 }, () => recoveryCode());
+  await run(env.DB, "DELETE FROM recovery_codes WHERE user_id = ?", userId);
   for (const code of codes) {
     const hash = await sha256Hex(code.toUpperCase());
     await run(
       env.DB,
-      "INSERT INTO recovery_codes (id, user_id, code_hash, created_at) VALUES (?, ?, ?, ?)",
+      `INSERT INTO recovery_codes (id, user_id, code_hash, generation, created_ip, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       randomId("rcv"),
       userId,
       hash,
-      now(),
+      generation,
+      ip,
+      createdAt,
     );
   }
+  await setSetting(env, "recovery_codes_meta", {
+    generatedAt: createdAt,
+    ip,
+    generation,
+    count: codes.length,
+  } satisfies RecoveryCodeMetadata);
   return codes;
 }
 
 export async function consumeRecoveryCode(env: Env, userId: string, code: string): Promise<boolean> {
   const hash = await sha256Hex(code.trim().toUpperCase());
+  const generation = await latestGeneration(env, userId);
   const row = await first<{ id: string }>(
     env.DB,
-    "SELECT id FROM recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL",
+    `SELECT id FROM recovery_codes
+     WHERE user_id = ? AND code_hash = ? AND used_at IS NULL
+       AND (? = '' OR generation = ?)`,
     userId,
     hash,
+    generation,
+    generation,
   );
   if (!row) return false;
   const result = await run(
@@ -146,10 +180,27 @@ export async function consumeRecoveryCode(env: Env, userId: string, code: string
 }
 
 export async function remainingRecoveryCodes(env: Env, userId: string): Promise<number> {
+  const generation = await latestGeneration(env, userId);
   const row = await first<{ count: number }>(
     env.DB,
-    "SELECT COUNT(*) AS count FROM recovery_codes WHERE user_id = ? AND used_at IS NULL",
+    `SELECT COUNT(*) AS count FROM recovery_codes
+     WHERE user_id = ? AND used_at IS NULL AND (? = '' OR generation = ?)`,
     userId,
+    generation,
+    generation,
   );
   return row?.count ?? 0;
+}
+
+export async function recoveryMetadata(env: Env): Promise<{
+  generatedAt: number | null;
+  ip: string;
+  count: number;
+}> {
+  const stored = await getSetting<Partial<RecoveryCodeMetadata> | null>(env, "recovery_codes_meta", null);
+  return {
+    generatedAt: typeof stored?.generatedAt === "number" ? stored.generatedAt : null,
+    ip: typeof stored?.ip === "string" ? stored.ip : "",
+    count: typeof stored?.count === "number" ? stored.count : 0,
+  };
 }

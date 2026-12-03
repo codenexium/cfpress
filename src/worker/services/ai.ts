@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import type { AiProvider } from "../../shared/constants";
+import { DEFAULT_AI_MODEL, type AiProvider } from "../../shared/constants";
 import type { AiConfig, PluginManifest } from "../../shared/schemas";
 import { pluginManifestSchema } from "../../shared/schemas";
 import { all, now, run } from "../db/client";
@@ -39,17 +39,61 @@ interface AnthropicResponse {
 
 interface WorkersAiResponse {
   response?: string;
+  choices?: Array<{ message?: { content?: string } }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 
+interface GeminiResponse {
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  error?: { message?: string };
+}
+
+const DEPRECATED_WORKERS_AI_MODELS: Record<string, string> = {
+  "@cf/meta/llama-3.1-8b-instruct": DEFAULT_AI_MODEL,
+  "@cf/meta/infire-llama-3.1-8b-instruct": DEFAULT_AI_MODEL,
+  "@cf/meta/llama-3.1-8b-instruct-fp8": DEFAULT_AI_MODEL,
+  "@cf/meta/llama-3.1-8b-instruct-awq": DEFAULT_AI_MODEL,
+  "@cf/meta/llama-3.2-1b-instruct": DEFAULT_AI_MODEL,
+  "@cf/meta/llama-3.2-3b-instruct": DEFAULT_AI_MODEL,
+};
+
 function normalizedModel(provider: AiProvider, model: string): string {
   if (provider === "workers-ai") {
-    return model || "@cf/meta/llama-3.1-8b-instruct";
+    const value = model || DEFAULT_AI_MODEL;
+    return DEPRECATED_WORKERS_AI_MODELS[value] ?? value;
   }
+  if (provider === "gemini") return (model || "gemini-2.5-flash").replace(/^models\//, "");
   if (provider === "anthropic") {
-    return model.startsWith("claude") ? model : "claude-3-5-sonnet-latest";
+    return model.startsWith("claude") ? model : "claude-sonnet-4-5";
   }
-  return model.startsWith("gpt-") || model.startsWith("o") ? model : "gpt-4o-mini";
+  return model.startsWith("gpt-") || model.startsWith("o") ? model : "gpt-4.1-mini";
+}
+
+function providerFailure(provider: AiProvider, model: string, error: unknown): AppError {
+  const details = error instanceof Error ? error.message : String(error);
+  const deprecated = /5028|deprecated|410/i.test(details);
+  if (deprecated) {
+    return new AppError(
+      410,
+      "ai_model_deprecated",
+      `The ${provider} model ${model} is deprecated or unavailable. Choose a current model in Settings → AI.`,
+      details,
+    );
+  }
+  return new AppError(502, "ai_provider_error", `The ${provider} request failed.`, details);
+}
+
+function providerHttpFailure(provider: AiProvider, model: string, status: number, message: string): AppError {
+  if (status === 410 || /5028|deprecated/i.test(message)) {
+    return new AppError(
+      410,
+      "ai_model_deprecated",
+      `The ${provider} model ${model} is deprecated or unavailable. Choose a current model in Settings → AI.`,
+      message,
+    );
+  }
+  return new AppError(502, "ai_provider_error", message, { status });
 }
 
 function openAiEndpoint(baseUrl: string): string {
@@ -58,8 +102,14 @@ function openAiEndpoint(baseUrl: string): string {
   return `${base}/chat/completions`;
 }
 
+function geminiEndpoint(baseUrl: string, model: string): string {
+  const base = (baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
+  if (/models\/[^/]+:generateContent/.test(base)) return base;
+  return `${base}/models/${encodeURIComponent(model)}:generateContent`;
+}
+
 async function providerKey(env: Env, config: AiConfig): Promise<string> {
-  if (!config.apiKey) return "";
+  if (!config.apiKey || config.apiKey === "••••••••") return "";
   try {
     return await decryptSecret(env, config.apiKey);
   } catch {
@@ -82,12 +132,23 @@ export async function chat(
     if (!env.AI) {
       throw new AppError(503, "ai_unavailable", "Workers AI is not bound to this Worker");
     }
-    const result = (await env.AI.run(model, {
-      messages,
-      max_tokens: maxTokens,
-      temperature,
-    })) as WorkersAiResponse;
-    const text = result.response?.trim() ?? "";
+    const legacy = model === "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    const input = legacy
+      ? { messages, max_tokens: maxTokens, temperature }
+      : {
+          messages,
+          max_completion_tokens: maxTokens,
+          temperature,
+          chat_template_kwargs: { enable_thinking: false },
+          response_format: { type: "json_object" },
+        };
+    let result: WorkersAiResponse;
+    try {
+      result = (await env.AI.run(model, input)) as WorkersAiResponse;
+    } catch (error) {
+      throw providerFailure(provider, model, error);
+    }
+    const text = (result.choices?.[0]?.message?.content ?? result.response ?? "").trim();
     if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
     return {
       text,
@@ -104,19 +165,30 @@ export async function chat(
   }
 
   if (provider === "openai") {
-    const response = await fetch(openAiEndpoint(config.baseUrl), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature }),
-    });
+    let response: Response;
+    try {
+      response = await fetch(openAiEndpoint(config.baseUrl), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_completion_tokens: maxTokens,
+          temperature,
+          response_format: { type: "json_object" },
+        }),
+      });
+    } catch (error) {
+      throw providerFailure(provider, model, error);
+    }
     const payload = (await response.json().catch(() => ({}))) as OpenAiResponse & {
       error?: { message?: string };
     };
     if (!response.ok) {
-      throw new AppError(502, "ai_provider_error", payload.error?.message ?? `OpenAI returned ${response.status}`);
+      throw providerHttpFailure(provider, model, response.status, payload.error?.message ?? `OpenAI returned ${response.status}`);
     }
     const text = payload.choices?.[0]?.message?.content?.trim() ?? "";
     if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
@@ -129,30 +201,89 @@ export async function chat(
     };
   }
 
+  if (provider === "gemini") {
+    let response: Response;
+    try {
+      response = await fetch(geminiEndpoint(config.baseUrl, model), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-goog-api-key": key,
+        },
+        body: JSON.stringify({
+          ...(messages.some((message) => message.role === "system")
+            ? {
+                systemInstruction: {
+                  parts: messages
+                    .filter((message) => message.role === "system")
+                    .map((message) => ({ text: message.content })),
+                },
+              }
+            : {}),
+          contents: messages
+            .filter((message) => message.role !== "system")
+            .map((message) => ({
+              role: message.role === "assistant" ? "model" : "user",
+              parts: [{ text: message.content }],
+            })),
+          generationConfig: {
+            temperature,
+            maxOutputTokens: maxTokens,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+    } catch (error) {
+      throw providerFailure(provider, model, error);
+    }
+    const payload = (await response.json().catch(() => ({}))) as GeminiResponse;
+    if (!response.ok) {
+      throw providerHttpFailure(provider, model, response.status, payload.error?.message ?? `Gemini returned ${response.status}`);
+    }
+    const text = (payload.candidates ?? [])
+      .flatMap((candidate) => candidate.content?.parts ?? [])
+      .map((part) => part.text ?? "")
+      .join("")
+      .trim();
+    if (!text) throw new AppError(502, "ai_empty", "The AI provider returned an empty response");
+    return {
+      text,
+      provider,
+      model,
+      tokensIn: payload.usageMetadata?.promptTokenCount ?? 0,
+      tokensOut: payload.usageMetadata?.candidatesTokenCount ?? 0,
+    };
+  }
+
   const system = messages.filter((message) => message.role === "system").map((message) => message.content).join("\n\n");
   const conversation = messages
     .filter((message) => message.role !== "system")
     .map((message) => ({ role: message.role, content: message.content }));
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": key,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      temperature,
-      ...(system ? { system } : {}),
-      messages: conversation,
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        ...(system ? { system } : {}),
+        messages: conversation,
+      }),
+    });
+  } catch (error) {
+    throw providerFailure(provider, model, error);
+  }
   const payload = (await response.json().catch(() => ({}))) as AnthropicResponse & {
     error?: { message?: string };
   };
   if (!response.ok) {
-    throw new AppError(502, "ai_provider_error", payload.error?.message ?? `Anthropic returned ${response.status}`);
+    throw providerHttpFailure(provider, model, response.status, payload.error?.message ?? `Anthropic returned ${response.status}`);
   }
   const text = (payload.content ?? [])
     .filter((block) => block.type === "text")
@@ -389,7 +520,7 @@ export interface GenerateInput {
   kind: "page" | "component" | "plugin" | "alt-text" | "content";
   prompt: string;
   context: Record<string, unknown>;
-  provider?: "workers-ai" | "openai" | "anthropic";
+  provider?: AiProvider;
   model?: string;
   createdBy?: string | null;
 }

@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   API_SCOPES,
   AI_PROVIDERS,
+  DEFAULT_AI_MODEL,
+  DEFAULT_AI_SYSTEM_PROMPT,
   EMAIL_PROVIDERS,
   MAX_MEDIA_BYTES,
   MAX_PAGE_BYTES,
@@ -95,10 +97,10 @@ export const emailConfigSchema = z.object({
 
 export const aiConfigSchema = z.object({
   provider: z.enum(AI_PROVIDERS).default("workers-ai"),
-  model: z.string().max(200).default("@cf/meta/llama-3.1-8b-instruct"),
+  model: z.string().max(200).default(DEFAULT_AI_MODEL),
   apiKey: z.string().max(500).default(""),
   baseUrl: urlValue.default(""),
-  systemPrompt: z.string().max(20_000).default(""),
+  systemPrompt: z.string().max(20_000).default(DEFAULT_AI_SYSTEM_PROMPT),
 });
 
 export const updateConfigSchema = z.object({

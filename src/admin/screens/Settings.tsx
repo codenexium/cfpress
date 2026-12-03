@@ -11,7 +11,9 @@ import {
   Upload,
 } from "lucide-react";
 import { api, downloadUrl, errorMessage } from "../api";
+import { AI_PROVIDERS, AI_PROVIDER_PRESETS, EMAIL_PROVIDERS, type AiProvider, type EmailProvider } from "../../shared/constants";
 import type {
+  AiModelView,
   ApiKeyView,
   BackupItem,
   ReleaseManifestView,
@@ -243,6 +245,7 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
   const [saving, setSaving] = useState(false);
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; expiresAt: number; userAgent: string; ip: string; current: boolean }>>([]);
   const [codes, setCodes] = useState<string[] | null>(null);
+  const [passkeyName, setPasskeyName] = useState("Primary passkey");
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => setForm(data.security), [data.security]);
@@ -311,9 +314,10 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
       const response = await startRegistration({ optionsJSON: options.options });
       await api("/api/auth/passkey/register/verify", {
         method: "POST",
-        body: { challengeId: options.challengeId, response },
+        body: { challengeId: options.challengeId, response, name: passkeyName.trim() || "Passkey" },
       });
       notify("Passkey registered", "success");
+      onSaved();
     } catch (cause) {
       notify(errorMessage(cause), "danger");
     } finally {
@@ -351,6 +355,14 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
 
       <Card title="Recovery codes" description={`${data.recoveryRemaining} unused recovery codes remaining.`}>
         <div className="stack">
+          <p className="small muted" style={{ margin: 0 }}>
+            {data.recoveryMeta.generatedAt
+              ? `Last generated ${formatDate(data.recoveryMeta.generatedAt)}${data.recoveryMeta.ip ? ` from ${data.recoveryMeta.ip}` : ""}.`
+              : "No recovery-code set has been generated yet."}
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            Only the latest set is valid. Regenerating replaces every previous code immediately.
+          </p>
           <Button variant="subtle" icon={<ShieldCheck size={15} />} onClick={() => void generateRecovery()} disabled={busy === "recovery"}>
             {busy === "recovery" ? "Generating…" : "Regenerate recovery codes"}
           </Button>
@@ -363,10 +375,29 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
         </div>
       </Card>
 
-      <Card title="Passkeys">
-        <Button icon={<KeyRound size={15} />} onClick={() => void addPasskey()} disabled={busy === "passkey"}>
-          {busy === "passkey" ? "Waiting for authenticator…" : "Register a passkey"}
-        </Button>
+      <Card title="Registered passkeys">
+        <div className="stack">
+          {data.passkeys.length === 0 ? <p className="small muted" style={{ margin: 0 }}>No passkeys registered yet.</p> : null}
+          {data.passkeys.map((passkey) => (
+            <div key={passkey.id} className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <div className="small"><Badge tone="neutral">{passkey.name}</Badge></div>
+                <div className="small muted">Registered {formatDate(passkey.createdAt)}{passkey.ip ? ` from ${passkey.ip}` : ""}</div>
+                {passkey.lastUsedAt ? <div className="small muted">Last used {formatDate(passkey.lastUsedAt)}</div> : null}
+              </div>
+            </div>
+          ))}
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div style={{ flex: 1 }}>
+              <Field label="Passkey name">
+                <TextInput value={passkeyName} onChange={(event) => setPasskeyName(event.target.value)} placeholder="Primary passkey" />
+              </Field>
+            </div>
+            <Button icon={<KeyRound size={15} />} onClick={() => void addPasskey()} disabled={busy === "passkey"}>
+              {busy === "passkey" ? "Waiting for authenticator…" : "Register a passkey"}
+            </Button>
+          </div>
+        </div>
       </Card>
 
       <Card title="Active sessions" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadSessions()}>Refresh</Button>}>
@@ -446,63 +477,87 @@ function EmailSettings({ data, onSaved }: { data: SettingsData; onSaved: () => v
     }
   }
 
+  const provider = form.provider as EmailProvider;
+  const usesHttpApi = provider === "resend" || provider === "brevo" || provider === "mailgun" || provider === "postmark" || provider === "webhook";
+  const usesFrom = provider !== "none";
+  const usesSmtp = provider === "smtp";
+
   return (
     <>
       <Card title="Email provider" description="Used for magic links, one-time codes, and security alerts.">
         <Field label="Provider">
           <Select value={form.provider} onChange={(event) => update("provider", event.target.value)}>
-            {["none", "cloudflare", "resend", "brevo", "mailgun", "postmark", "webhook", "smtp"].map((provider) => (
-              <option key={provider} value={provider}>
-                {provider}
+            {EMAIL_PROVIDERS.map((value) => (
+              <option key={value} value={value}>
+                {value === "none" ? "None (disable email)" : value}
               </option>
             ))}
           </Select>
         </Field>
-        <div className="form-grid">
-          <Field label="From name">
-            <TextInput value={form.fromName} onChange={(event) => update("fromName", event.target.value)} />
-          </Field>
-          <Field label="From email">
-            <TextInput type="email" value={form.fromEmail} onChange={(event) => update("fromEmail", event.target.value)} />
-          </Field>
-          <Field label="Reply-to">
-            <TextInput value={form.replyTo} onChange={(event) => update("replyTo", event.target.value)} />
-          </Field>
-          <Field label="API key" hint="Leave masked to keep the stored secret.">
-            <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} />
-          </Field>
-        </div>
-        {form.provider === "webhook" ? (
-          <Field label="Webhook endpoint">
-            <TextInput value={form.endpoint} onChange={(event) => update("endpoint", event.target.value)} />
-          </Field>
+        {provider === "none" ? (
+          <p className="small muted" style={{ marginBottom: 0 }}>
+            Email delivery is disabled. Sign-in remains available with passkeys and recovery codes.
+          </p>
         ) : null}
-        {form.provider === "smtp" ? (
+        {usesFrom ? (
           <div className="form-grid">
-            <Field label="SMTP host">
-              <TextInput value={form.smtpHost} onChange={(event) => update("smtpHost", event.target.value)} />
+            <Field label="From name">
+              <TextInput value={form.fromName} onChange={(event) => update("fromName", event.target.value)} />
             </Field>
-            <Field label="SMTP port">
-              <TextInput
-                type="number"
-                value={form.smtpPort}
-                onChange={(event) => update("smtpPort", Number(event.target.value))}
-              />
+            <Field label="From email">
+              <TextInput type="email" value={form.fromEmail} onChange={(event) => update("fromEmail", event.target.value)} />
             </Field>
-            <Field label="SMTP username">
-              <TextInput value={form.smtpUsername} onChange={(event) => update("smtpUsername", event.target.value)} />
+            <Field label="Reply-to">
+              <TextInput value={form.replyTo} onChange={(event) => update("replyTo", event.target.value)} />
             </Field>
-            <Field label="SMTP password">
-              <TextInput
-                type="password"
-                value={form.smtpPassword}
-                onChange={(event) => update("smtpPassword", event.target.value)}
-              />
-            </Field>
+            {usesHttpApi ? (
+              <Field label="API key" hint={provider === "webhook" ? "Optional bearer token." : "Leave masked to keep the stored secret."}>
+                <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} />
+              </Field>
+            ) : null}
+            {provider === "mailgun" ? (
+              <Field label="Mailgun domain" hint="Defaults to the from-email domain.">
+                <TextInput value={form.domain} onChange={(event) => update("domain", event.target.value)} />
+              </Field>
+            ) : null}
           </div>
         ) : null}
-        {form.provider === "smtp" ? (
-          <Toggle checked={form.smtpSecure} onChange={(value) => update("smtpSecure", value)} label="Use implicit TLS" />
+        {provider === "cloudflare" ? (
+          <p className="small muted" style={{ marginBottom: 0 }}>
+            Uses the Worker&apos;s EMAIL binding. No API key is required; onboard the sending domain in Cloudflare Email Service.
+          </p>
+        ) : null}
+        {provider === "webhook" ? (
+          <Field label="Webhook endpoint">
+            <TextInput value={form.endpoint} onChange={(event) => update("endpoint", event.target.value)} placeholder="https://example.com/send-email" />
+          </Field>
+        ) : null}
+        {usesSmtp ? (
+          <>
+            <div className="form-grid">
+              <Field label="SMTP host">
+                <TextInput value={form.smtpHost} onChange={(event) => update("smtpHost", event.target.value)} />
+              </Field>
+              <Field label="SMTP port">
+                <TextInput
+                  type="number"
+                  value={form.smtpPort}
+                  onChange={(event) => update("smtpPort", Number(event.target.value))}
+                />
+              </Field>
+              <Field label="SMTP username">
+                <TextInput value={form.smtpUsername} onChange={(event) => update("smtpUsername", event.target.value)} />
+              </Field>
+              <Field label="SMTP password">
+                <TextInput
+                  type="password"
+                  value={form.smtpPassword}
+                  onChange={(event) => update("smtpPassword", event.target.value)}
+                />
+              </Field>
+            </div>
+            <Toggle checked={form.smtpSecure} onChange={(value) => update("smtpSecure", value)} label="Use implicit TLS" />
+          </>
         ) : null}
         <div className="form-actions">
           <Button variant="primary" onClick={() => void save()} disabled={saving}>
@@ -511,18 +566,20 @@ function EmailSettings({ data, onSaved }: { data: SettingsData; onSaved: () => v
         </div>
       </Card>
 
-      <Card title="Send a test email">
-        <div className="row" style={{ alignItems: "flex-end" }}>
-          <div style={{ flex: 1 }}>
-            <Field label="Recipient">
-              <TextInput type="email" value={testTo} onChange={(event) => setTestTo(event.target.value)} />
-            </Field>
+      {provider !== "none" ? (
+        <Card title="Send a test email">
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div style={{ flex: 1 }}>
+              <Field label="Recipient">
+                <TextInput type="email" value={testTo} onChange={(event) => setTestTo(event.target.value)} />
+              </Field>
+            </div>
+            <Button icon={<Mail size={15} />} onClick={() => void sendTest()} disabled={!testTo}>
+              Send test
+            </Button>
           </div>
-          <Button icon={<Mail size={15} />} onClick={() => void sendTest()} disabled={!testTo}>
-            Send test
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      ) : null}
 
       <Card title="Delivery log" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadLogs()}>Refresh</Button>}>
         <div className="table-wrap">
@@ -567,11 +624,51 @@ function AiSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void
   const { notify } = useToast();
   const [form, setForm] = useState(data.ai);
   const [saving, setSaving] = useState(false);
+  const [models, setModels] = useState<AiModelView[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsWarning, setModelsWarning] = useState("");
+  const provider = form.provider as AiProvider;
+  const preset = AI_PROVIDER_PRESETS[provider];
 
   useEffect(() => setForm(data.ai), [data.ai]);
 
   function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  async function loadModels(target: AiProvider, refresh = false) {
+    setModelsLoading(true);
+    setModelsWarning("");
+    try {
+      const result = await api<{ models: AiModelView[]; warning: string }>(
+        `/api/admin/ai/models?provider=${encodeURIComponent(target)}${refresh ? "&refresh=1" : ""}`,
+      );
+      setModels(result.models);
+      setModelsWarning(result.warning);
+    } catch (cause) {
+      setModelsWarning(errorMessage(cause));
+    } finally {
+      setModelsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadModels(provider);
+  }, [provider]);
+
+  function chooseProvider(next: AiProvider) {
+    const previous = AI_PROVIDER_PRESETS[form.provider as AiProvider];
+    const nextPreset = AI_PROVIDER_PRESETS[next];
+    setForm((current) => ({
+      ...current,
+      provider: next,
+      model: nextPreset.model,
+      baseUrl: !current.baseUrl || current.baseUrl === previous.baseUrl ? nextPreset.baseUrl : current.baseUrl,
+      systemPrompt:
+        !current.systemPrompt || current.systemPrompt === previous.systemPrompt
+          ? nextPreset.systemPrompt
+          : current.systemPrompt,
+    }));
   }
 
   async function save() {
@@ -580,6 +677,7 @@ function AiSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void
       await api("/api/admin/settings/ai", { method: "PUT", body: form });
       notify("AI settings saved", "success");
       onSaved();
+      void loadModels(provider, true);
     } catch (cause) {
       notify(errorMessage(cause), "danger");
     } finally {
@@ -588,27 +686,50 @@ function AiSettings({ data, onSaved }: { data: SettingsData; onSaved: () => void
   }
 
   return (
-    <Card title="AI provider" description={data.capabilities.ai ? "Workers AI binding detected." : "Bind Workers AI for the default provider."}>
+    <Card title="AI provider" description={data.capabilities.ai ? "Workers AI binding detected. Other providers use your encrypted API key." : "Bind Workers AI or add a provider API key."}>
       <div className="form-grid">
         <Field label="Provider">
-          <Select value={form.provider} onChange={(event) => update("provider", event.target.value as typeof form.provider)}>
-            <option value="workers-ai">Workers AI</option>
-            <option value="openai">OpenAI-compatible</option>
-            <option value="anthropic">Anthropic</option>
+          <Select value={form.provider} onChange={(event) => chooseProvider(event.target.value as AiProvider)}>
+            {AI_PROVIDERS.map((value) => (
+              <option key={value} value={value}>
+                {AI_PROVIDER_PRESETS[value].label}
+              </option>
+            ))}
           </Select>
         </Field>
-        <Field label="Model">
-          <TextInput value={form.model} onChange={(event) => update("model", event.target.value)} />
+        <Field label="Model" hint="Live list from the selected provider. Refresh after changing the API key.">
+          <div className="row" style={{ alignItems: "center" }}>
+            <div style={{ flex: 1 }}>
+              <Select value={form.model} onChange={(event) => update("model", event.target.value)}>
+                {form.model && !models.some((model) => model.id === form.model) ? (
+                  <option value={form.model}>{form.model}</option>
+                ) : null}
+                {models.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.label === model.id ? model.id : `${model.label} — ${model.id}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadModels(provider, true)} disabled={modelsLoading}>
+              {modelsLoading ? "Loading…" : "Refresh"}
+            </Button>
+          </div>
         </Field>
       </div>
-      <Field label="API key" hint="Leave masked to keep the stored secret. Not needed for Workers AI.">
-        <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} />
-      </Field>
-      <Field label="Base URL" hint="Optional for OpenAI-compatible endpoints.">
-        <TextInput value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} />
-      </Field>
-      <Field label="System prompt" hint="Appended to every AI generation request.">
-        <TextArea value={form.systemPrompt} onChange={(event) => update("systemPrompt", event.target.value)} rows={4} />
+      {modelsWarning ? <p className="small muted">{modelsWarning}</p> : null}
+      {provider !== "workers-ai" ? (
+        <Field label="API key" hint={preset.apiKeyHint}>
+          <TextInput value={form.apiKey} onChange={(event) => update("apiKey", event.target.value)} placeholder="Paste the provider API key" />
+        </Field>
+      ) : null}
+      {provider === "openai" || provider === "gemini" ? (
+        <Field label="Base URL" hint={preset.baseUrlHint}>
+          <TextInput value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder={preset.baseUrl} />
+        </Field>
+      ) : null}
+      <Field label="System prompt" hint="Pre-filled with a CFPress-optimized prompt. Appended to every AI generation request.">
+        <TextArea value={form.systemPrompt} onChange={(event) => update("systemPrompt", event.target.value)} rows={5} />
       </Field>
       <div className="form-actions">
         <Button variant="primary" onClick={() => void save()} disabled={saving}>

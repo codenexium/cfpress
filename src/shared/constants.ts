@@ -77,8 +77,60 @@ export const EMAIL_PROVIDERS = [
 ] as const;
 export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
 
-export const AI_PROVIDERS = ["workers-ai", "openai", "anthropic"] as const;
+export const AI_PROVIDERS = ["workers-ai", "openai", "anthropic", "gemini"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+export interface AiProviderPreset {
+  label: string;
+  baseUrl: string;
+  model: string;
+  systemPrompt: string;
+  apiKeyHint: string;
+  baseUrlHint: string;
+}
+
+export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
+  "workers-ai": {
+    label: "Workers AI",
+    baseUrl: "",
+    model: "@cf/google/gemma-4-26b-a4b-it",
+    systemPrompt:
+      "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.",
+    apiKeyHint: "Not needed for Workers AI.",
+    baseUrlHint: "Workers AI uses the bound AI binding; no base URL is required.",
+  },
+  openai: {
+    label: "OpenAI-compatible",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4.1-mini",
+    systemPrompt:
+      "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.",
+    apiKeyHint: "Used only on the server and encrypted at rest.",
+    baseUrlHint: "Use any OpenAI-compatible chat completions base URL.",
+  },
+  anthropic: {
+    label: "Anthropic",
+    baseUrl: "https://api.anthropic.com/v1",
+    model: "claude-sonnet-4-5",
+    systemPrompt:
+      "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.",
+    apiKeyHint: "Used only on the server and encrypted at rest.",
+    baseUrlHint: "Anthropic uses its fixed Messages API endpoint.",
+  },
+  gemini: {
+    label: "Gemini API",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.5-flash",
+    systemPrompt:
+      "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.",
+    apiKeyHint: "Create a Google AI Studio API key. It is encrypted at rest.",
+    baseUrlHint: "Google AI Studio Generative Language API base URL.",
+  },
+};
+
+export const DEFAULT_AI_MODEL = AI_PROVIDER_PRESETS["workers-ai"].model;
+export const DEFAULT_AI_SYSTEM_PROMPT =
+  "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.";
 
 export const PLUGIN_TABLE_PREFIX = "plg_";
 export const MAX_PAGE_BYTES = 2 * 1024 * 1024;

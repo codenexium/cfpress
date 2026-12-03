@@ -2,13 +2,15 @@ import type { Hono } from "hono";
 import type { AppEnv } from "../env";
 import type { ComponentRow, PageRow } from "../../shared/types";
 import { aiGenerateSchema } from "../../shared/schemas";
-import { RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
+import { AI_PROVIDERS, RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
+import { z } from "zod";
 import { all, first, logActivity, now, run } from "../db/client";
 import { AppError, ok } from "../lib/response";
 import { randomId, sha256Hex } from "../lib/crypto";
 import { requestIp } from "../services/auth";
 import { assertScope } from "../services/auth";
 import { generateArtifact, type GenerateResult } from "../services/ai";
+import { listAiModels } from "../services/model-catalog";
 import { installPlugin } from "../services/plugins";
 
 function assertAllowedPath(path: string, slug: string): void {
@@ -130,6 +132,12 @@ async function createBlogDraft(
 }
 
 export function registerAiRoutes(app: Hono<AppEnv>): void {
+  app.get("/api/admin/ai/models", async (c) => {
+    assertScope(c, "ai:generate");
+    const provider = z.enum(AI_PROVIDERS).parse(c.req.query("provider") ?? "workers-ai");
+    return ok(c, await listAiModels(c.env, provider, c.req.query("refresh") === "1"));
+  });
+
   app.post("/api/admin/ai/generate", async (c) => {
     assertScope(c, "ai:generate");
     const input = aiGenerateSchema.parse(await c.req.json());
