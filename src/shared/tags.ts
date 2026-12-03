@@ -1,4 +1,4 @@
-export type TagKind = "component" | "gallery" | "plugin" | "business" | "media";
+export type TagKind = "component" | "gallery" | "plugin" | "business" | "media" | "blog-list" | "blog-post";
 
 export interface TagToken {
   readonly raw: string;
@@ -34,7 +34,7 @@ function parseBody(body: string, raw: string): { kind: TagKind; key: string } {
     return { kind: "business", key };
   }
 
-  if (!["component", "gallery", "plugin", "media"].includes(kind)) {
+  if (!["component", "gallery", "plugin", "media", "blog-list", "blog-post"].includes(kind)) {
     throw new TagSyntaxError(`Unknown tag type in ${raw}`, raw);
   }
 
@@ -71,6 +71,8 @@ export interface TagDependencies {
   plugin: string[];
   media: string[];
   business: string[];
+  "blog-list": string[];
+  "blog-post": string[];
 }
 
 export function collectTagDependencies(source: string): TagDependencies {
@@ -80,6 +82,8 @@ export function collectTagDependencies(source: string): TagDependencies {
     plugin: [],
     media: [],
     business: [],
+    "blog-list": [],
+    "blog-post": [],
   };
 
   for (const tag of parseTags(source)) {

@@ -136,6 +136,59 @@ async function renderMedia(env: Env, slug: string): Promise<string> {
   return `<img src="/media/${encodeURIComponent(media.slug)}.webp" alt="${escapeAttribute(media.alt_text)}" width="${media.width}" height="${media.height}" loading="lazy" decoding="async">`;
 }
 
+async function renderBlogListEmbed(env: Env, origin: string): Promise<string> {
+  const state = await stateFor(env, origin, false);
+  const posts = await all<BlogPostRow & { cover_slug: string | null }>(
+    env.DB,
+    `SELECT p.*, m.slug AS cover_slug
+     FROM blog_posts p
+     LEFT JOIN media m ON m.id = p.cover_media_id
+     WHERE p.status = 'published'
+     ORDER BY p.published_at DESC, p.created_at DESC
+     LIMIT 6`,
+  );
+  const cards = posts
+    .map((post) => {
+      const image = post.cover_slug
+        ? `<img src="/media/${encodeURIComponent(post.cover_slug)}.webp" alt="" width="720" height="420" loading="lazy">`
+        : "";
+      return `<article class="cf-card"><a href="${escapeAttribute(post.path)}">${image}<h3 style="margin-top:1rem;font-size:1.25rem">${escapeHtml(post.title)}</h3></a><p style="color:var(--cf-muted)">${escapeHtml(post.excerpt)}</p></article>`;
+    })
+    .join("");
+  state.css.push(`.cf-blog-list .cf-card{border:1px solid var(--cf-border);border-radius:var(--radius);padding:1rem;background:var(--cf-surface)}.cf-blog-list .cf-card a{color:var(--cf-primary);font-weight:600;text-decoration:none}.cf-blog-list .cf-card img{border-radius:var(--radius);width:100%;height:auto;object-fit:cover}`);
+  return `<div class="cf-blog-list" style="display:grid;gap:1rem"><h2 style="font-size:clamp(1.5rem,4vw,2rem);margin-bottom:1rem">Latest articles</h2><div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">${cards || "<p>No published posts yet.</p>"}</div></div>`;
+}
+
+async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origin: string }): Promise<string> {
+  const state = await stateFor(env, options.origin, false);
+  const appearance = await getAppearance(env);
+  const siteUrlValue = await siteUrl(env);
+  const category = post.category_id
+    ? await first<{ name: string; slug: string }>(env.DB, "SELECT name, slug FROM blog_categories WHERE id = ?", post.category_id)
+    : null;
+  const tags = await all<{ name: string; slug: string }>(
+    env.DB,
+    `SELECT t.name, t.slug FROM blog_tags t JOIN blog_post_tags pt ON pt.tag_id = t.id WHERE pt.post_id = ?`,
+    post.id,
+  );
+  let body = `<article class="cf-container cf-prose" style="padding-block:4rem"><header><p style="color:var(--cf-primary);font-weight:600">${escapeHtml(category?.name ?? "Journal")}</p><h1 style="font-size:clamp(2.2rem,6vw,4rem)">${escapeHtml(post.title)}</h1><p style="color:var(--cf-muted)">${new Date(post.published_at ?? post.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</p></header>${await resolveTags(state, stripTemplateTokens(post.html, siteUrlValue))}<footer style="margin-top:3rem;display:flex;gap:.5rem;flex-wrap:wrap">${tags.map((tag) => `<a href="/blog/tag/${escapeAttribute(tag.slug)}" style="border:1px solid var(--cf-border);border-radius:999px;padding:.35rem .75rem;font-size:.875rem">${escapeHtml(tag.name)}</a>`).join("")}</footer></article>`;
+  if (post.include_header && appearance.defaultHeaderComponent) {
+    const component = state.components.get(appearance.defaultHeaderComponent);
+    if (component) {
+      body = `${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}${body}`;
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
+    }
+  }
+  if (post.include_footer && appearance.defaultFooterComponent) {
+    const component = state.components.get(appearance.defaultFooterComponent);
+    if (component) {
+      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}`;
+      if (component.css) state.css.push(stripTemplateTokens(component.css));
+    }
+  }
+  return body;
+}
+
 function findPluginShortcode(plugins: PluginManifestView[], key: string): { plugin: PluginManifestView; shortcode: PluginManifestView["shortcodes"][number] } | null {
   const [slugPart, shortcodePart] = key.split("/");
   const plugin = plugins.find((candidate) => candidate.slug === slugPart);
@@ -182,6 +235,20 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
       case "media":
         output += await renderMedia(state.env, tag.key);
         break;
+      case "blog-list":
+        output += await renderBlogListEmbed(state.env, state.origin);
+        break;
+      case "blog-post": {
+        const post = await first<BlogPostRow>(state.env.DB, "SELECT * FROM blog_posts WHERE slug = ? AND status = 'published'", tag.key);
+        if (post) {
+          output += await renderBlogPostEmbed(state.env, post, { origin: state.origin });
+        } else if (state.strict) {
+          throw new RenderError(`Missing blog post: ${tag.key}`);
+        } else {
+          output += `<!-- missing blog post: ${escapeHtml(tag.key)} -->`;
+        }
+        break;
+      }
       case "business":
         output += serializeBusinessValue(lookupBusiness(profile, tag.key));
         break;

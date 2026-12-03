@@ -306,12 +306,13 @@ export interface SiteContext {
   appearance: Record<string, unknown>;
   designTokens: Record<string, string>;
   components: Array<{ slug: string; name: string; type: string; description: string; html: string }>;
+  posts: Array<{ slug: string; title: string; path: string; excerpt: string }>;
   media: Array<{ slug: string; filename: string; altText: string; aiDescription: string; url: string }>;
   plugins: Array<{ slug: string; name: string; version: string; aiInstructions: string; shortcodes: string[] }>;
 }
 
 export async function siteContext(env: Env): Promise<SiteContext> {
-  const [business, appearance, tokens, components, media, plugins, name, tagline, url] = await Promise.all([
+  const [business, appearance, tokens, components, media, plugins, posts, name, tagline, url] = await Promise.all([
     getBusinessProfile(env),
     getAppearance(env),
     designTokens(env),
@@ -326,6 +327,10 @@ export async function siteContext(env: Env): Promise<SiteContext> {
     all<{ slug: string; name: string; version: string; manifest_json: string }>(
       env.DB,
       "SELECT slug, name, version, manifest_json FROM plugins WHERE status = 'active' ORDER BY installed_at",
+    ),
+    all<{ slug: string; title: string; path: string; excerpt: string }>(
+      env.DB,
+      "SELECT slug, title, path, excerpt FROM blog_posts WHERE status = 'published' ORDER BY published_at DESC, created_at DESC LIMIT 80",
     ),
     siteName(env),
     siteTagline(env),
@@ -343,6 +348,12 @@ export async function siteContext(env: Env): Promise<SiteContext> {
       type: component.type,
       description: component.description,
       html: component.html,
+    })),
+    posts: posts.map((post) => ({
+      slug: post.slug,
+      title: post.title,
+      path: post.path,
+      excerpt: post.excerpt,
     })),
     media: media.map((item) => ({
       slug: item.slug,
@@ -388,6 +399,12 @@ function compactContext(context: SiteContext): string {
         type: component.type,
         description: component.description,
         html: component.html.slice(0, 4000),
+      })),
+      posts: context.posts.map((post) => ({
+        slug: post.slug,
+        title: post.title,
+        path: post.path,
+        excerpt: post.excerpt,
       })),
       media: context.media,
       plugins: context.plugins,
@@ -493,21 +510,22 @@ const GENERATION_INSTRUCTIONS: Record<string, string> = {
 {"title":"...","slug":"lowercase-hyphen-slug","path":"/lowercase-path","excerpt":"...","seoTitle":"...","seoDescription":"...","html":"...","css":"..."}
 Rules:
 - Compose the page from reusable components using {{component:slug}} tags whenever a matching component exists. Valid component slugs are provided in the site context; never invent slugs.
+- Embed blog content using {{blog-list}} for recent posts or {{blog-post:slug}} for a single post. Valid post slugs are provided in the site context; never invent slugs.
 - Use semantic HTML with Tailwind-compatible utility classes. Tailwind/UnoCSS is generated at publish time.
 - Use {{business.field}} for business details and {{media:slug}} for images. Never invent media slugs.
 - Use only classes, no <script>, no <style>, no event attributes.
 - Do not use {{designTokens.*}}, {{appearance.*}}, or {{site.*}}; use standard utility classes or var(--cf-*) CSS variables. These will be rejected.
-- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}
-- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}
+- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}, {{blog-list}}, {{blog-post:my-post}}
+- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}, {{blog-post:nonexistent}}
 - CSS must be optional plain CSS only (no @import).`,
   component: `Return a JSON object with this exact shape:
 {"name":"...","slug":"lowercase-hyphen-slug","type":"header|footer|sidebar|section|carousel|breadcrumb|cta|custom","description":"...","html":"...","css":"..."}
 Rules:
-- Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, and other {{component:slug}} tags. Valid component slugs are provided in the site context; never invent slugs.
+- Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, {{blog-list}}, {{blog-post:slug}}, and other {{component:slug}} tags. Valid component and post slugs are provided in the site context; never invent slugs.
 - Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.
 - Do not use {{designTokens.*}}, {{appearance.*}}, or {{site.*}}; use standard utility classes or var(--cf-*) CSS variables. These will be rejected.
-- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}
-- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}`,
+- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}, {{blog-list}}, {{blog-post:my-post}}
+- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}, {{blog-post:nonexistent}}`,
   plugin: `Return a valid CFPress plugin manifest JSON object with this exact shape:
 {"slug":"lowercase-hyphen-slug","name":"...","version":"1.0.0","author":"...","description":"...","icon":"puzzle","sidebarMenu":[],"schemaSql":"","endpoints":[],"shortcodes":[],"adminView":{"type":"none"},"aiInstructions":"","settings":{}}
 Rules:
@@ -609,11 +627,22 @@ function normalizeAltText(raw: unknown): AltTextDraft {
 }
 
 const COMPONENT_TAG_PATTERN = /\{\{\s*component:([^{}]+?)\s*\}\}/g;
+const BLOG_POST_TAG_PATTERN = /\{\{\s*blog-post:([^{}]+?)\s*\}\}/g;
 
 function missingComponentTags(html: string, validSlugs: Set<string>): string[] {
   const missing: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = COMPONENT_TAG_PATTERN.exec(html)) !== null) {
+    const slug = (match[1] ?? "").trim();
+    if (!validSlugs.has(slug)) missing.push(slug);
+  }
+  return missing;
+}
+
+function missingBlogPostTags(html: string, validSlugs: Set<string>): string[] {
+  const missing: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = BLOG_POST_TAG_PATTERN.exec(html)) !== null) {
     const slug = (match[1] ?? "").trim();
     if (!validSlugs.has(slug)) missing.push(slug);
   }
@@ -738,13 +767,16 @@ export async function generateArtifact(env: Env, input: GenerateInput): Promise<
     }
   })();
   if (htmlValue) {
-    const validSlugs = new Set(context.components.map((c) => c.slug));
-    const missing = missingComponentTags(htmlValue, validSlugs);
+    const validComponentSlugs = new Set(context.components.map((c) => c.slug));
+    const missingComponents = missingComponentTags(htmlValue, validComponentSlugs);
+    const validPostSlugs = new Set(context.posts.map((p) => p.slug));
+    const missingPosts = missingBlogPostTags(htmlValue, validPostSlugs);
+    const missing = [...missingComponents, ...missingPosts];
     if (missing.length > 0) {
       throw new AppError(
         422,
         "ai_missing_components",
-        `The generated HTML references unknown component(s): ${missing.join(", ")}. Use only existing component slugs or remove those tags.`,
+        `The generated HTML references unknown component(s) or post(s): ${missing.join(", ")}. Use only existing component slugs or post slugs or remove those tags.`,
         { missing },
       );
     }
