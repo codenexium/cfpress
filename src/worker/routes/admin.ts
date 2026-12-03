@@ -37,6 +37,11 @@ import {
   createPostPreview,
 } from "../services/preview";
 import {
+  dryRunRenderComponent,
+  dryRunRenderPage,
+  dryRunRenderPost,
+} from "../services/render";
+import {
   publishBlogPost,
   publishPage,
   rebuildFeeds,
@@ -494,6 +499,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     return ok(c, { url });
   });
 
+  app.post("/api/admin/pages/:id/dry-run", async (c) => {
+    const page = await first<PageRow>(c.env.DB, "SELECT * FROM pages WHERE id = ?", c.req.param("id"));
+    if (!page) throw new AppError(404, "not_found", "Page not found");
+    const result = await dryRunRenderPage(c.env, page, { origin: new URL(c.req.url).origin });
+    return ok(c, result);
+  });
+
   app.get("/api/admin/pages/:id/revisions", async (c) => {
     const rows = await all<{
       id: string;
@@ -607,6 +619,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     await run(c.env.DB, "DELETE FROM component_revisions WHERE component_id = ?", id);
     await run(c.env.DB, "DELETE FROM components WHERE id = ?", id);
     return ok(c, { deleted: true });
+  });
+
+  app.post("/api/admin/components/:id/dry-run", async (c) => {
+    const row = await first<ComponentRow>(c.env.DB, "SELECT * FROM components WHERE id = ?", c.req.param("id"));
+    if (!row) throw new AppError(404, "not_found", "Component not found");
+    const result = await dryRunRenderComponent(c.env, row, { origin: new URL(c.req.url).origin });
+    return ok(c, result);
   });
 
   // Blog
@@ -765,6 +784,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/admin/blogs/:id/preview", async (c) => {
     return ok(c, { url: await createPostPreview(c.env, c.req.param("id"), new URL(c.req.url).origin) });
+  });
+
+  app.post("/api/admin/blogs/:id/dry-run", async (c) => {
+    const row = await first<BlogPostRow>(c.env.DB, "SELECT * FROM blog_posts WHERE id = ?", c.req.param("id"));
+    if (!row) throw new AppError(404, "not_found", "Blog post not found");
+    const result = await dryRunRenderPost(c.env, row, { origin: new URL(c.req.url).origin });
+    return ok(c, result);
   });
 
   app.get("/api/admin/categories", async (c) => {

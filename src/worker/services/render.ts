@@ -267,6 +267,94 @@ export interface RenderedPageResult {
   contentHash: string;
 }
 
+export interface DryRunResult {
+  html: string | null;
+  warnings: string[];
+  errors: string[];
+}
+
+export async function dryRunRenderPage(
+  env: Env,
+  page: Pick<
+    PageRow,
+    | "title"
+    | "html"
+    | "css"
+    | "excerpt"
+    | "seo_title"
+    | "seo_description"
+    | "og_image"
+    | "path"
+    | "include_header"
+    | "include_footer"
+    | "allow_scripts"
+  >,
+  options: { origin: string; preview?: boolean },
+): Promise<DryRunResult> {
+  const errors: string[] = [];
+  try {
+    const rendered = await renderPageDocument(env, page, { origin, preview: options.preview ?? false, strict: true });
+    return { html: rendered.html, warnings: [], errors };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push(message);
+    // Fall back to non-strict render so the user can still see partial output
+    try {
+      const rendered = await renderPageDocument(env, page, {
+        origin,
+        preview: options.preview ?? false,
+        strict: false,
+      });
+      return { html: rendered.html, warnings: [], errors };
+    } catch {
+      return { html: null, warnings: [], errors };
+    }
+  }
+}
+
+export async function dryRunRenderComponent(
+  env: Env,
+  component: Pick<ComponentRow, "html" | "css">,
+  options: { origin: string },
+): Promise<DryRunResult> {
+  const errors: string[] = [];
+  const state = await stateFor(env, options.origin, true);
+  try {
+    const resolved = await resolveTags(state, stripTemplateTokens(component.html));
+    const css = state.css.join("\n");
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Component preview</title><style>${css}</style></head><body>${resolved}</body></html>`;
+    return { html, warnings: [], errors };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push(message);
+    try {
+      const state2 = await stateFor(env, options.origin, false);
+      const resolved = await resolveTags(state2, stripTemplateTokens(component.html));
+      const css = state2.css.join("\n");
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>Component preview</title><style>${css}</style></head><body>${resolved}</body></html>`;
+      return { html, warnings: [], errors };
+    } catch {
+      return { html: null, warnings: [], errors };
+    }
+  }
+}
+
+export async function dryRunRenderPost(
+  env: Env,
+  post: BlogPostRow,
+  options: { origin: string; preview?: boolean },
+): Promise<DryRunResult> {
+  const errors: string[] = [];
+  try {
+    const html = await renderBlogPost(env, post, { origin, preview: options.preview ?? false });
+    return { html, warnings: [], errors };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push(message);
+    return { html: null, warnings: [], errors };
+  }
+}
+
 export async function renderPageDocument(
   env: Env,
   page: Pick<
@@ -428,7 +516,7 @@ export async function renderBlogPost(
     `SELECT t.name, t.slug FROM blog_tags t JOIN blog_post_tags pt ON pt.tag_id = t.id WHERE pt.post_id = ?`,
     post.id,
   );
-  let body = `<article class="cf-container cf-prose" style="padding-block:4rem"><header><p style="color:var(--cf-primary);font-weight:600">${escapeHtml(category?.name ?? "Journal")}</p><h1 style="font-size:clamp(2.2rem,6vw,4rem)">${escapeHtml(post.title)}</h1><p style="color:var(--cf-muted)">${new Date(post.published_at ?? post.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</p></header>${await resolveTags(state, post.html)}<footer style="margin-top:3rem;display:flex;gap:.5rem;flex-wrap:wrap">${tags.map((tag) => `<a href="/blog/tag/${escapeAttribute(tag.slug)}" style="border:1px solid var(--cf-border);border-radius:999px;padding:.35rem .75rem;font-size:.875rem">${escapeHtml(tag.name)}</a>`).join("")}</footer></article>`;
+  let body = `<article class="cf-container cf-prose" style="padding-block:4rem"><header><p style="color:var(--cf-primary);font-weight:600">${escapeHtml(category?.name ?? "Journal")}</p><h1 style="font-size:clamp(2.2rem,6vw,4rem)">${escapeHtml(post.title)}</h1><p style="color:var(--cf-muted)">${new Date(post.published_at ?? post.created_at).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}</p></header>${await resolveTags(state, stripTemplateTokens(post.html, siteUrlValue))}<footer style="margin-top:3rem;display:flex;gap:.5rem;flex-wrap:wrap">${tags.map((tag) => `<a href="/blog/tag/${escapeAttribute(tag.slug)}" style="border:1px solid var(--cf-border);border-radius:999px;padding:.35rem .75rem;font-size:.875rem">${escapeHtml(tag.name)}</a>`).join("")}</footer></article>`;
 
   if (post.include_header && appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
@@ -440,7 +528,7 @@ export async function renderBlogPost(
   if (post.include_footer && appearance.defaultFooterComponent) {
     const component = state.components.get(appearance.defaultFooterComponent);
     if (component) {
-      body = `${body}${await resolveTags(state, component.html)}`;
+      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}`;
       if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }

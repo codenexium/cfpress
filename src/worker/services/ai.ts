@@ -492,18 +492,22 @@ const GENERATION_INSTRUCTIONS: Record<string, string> = {
   page: `Return a JSON object with this exact shape:
 {"title":"...","slug":"lowercase-hyphen-slug","path":"/lowercase-path","excerpt":"...","seoTitle":"...","seoDescription":"...","html":"...","css":"..."}
 Rules:
-- Compose the page from reusable components using {{component:slug}} tags whenever a matching component exists.
-- Use semantic HTML with Tailwind-compatible utility classes. Tailwind is generated at publish time.
+- Compose the page from reusable components using {{component:slug}} tags whenever a matching component exists. Valid component slugs are provided in the site context; never invent slugs.
+- Use semantic HTML with Tailwind-compatible utility classes. Tailwind/UnoCSS is generated at publish time.
 - Use {{business.field}} for business details and {{media:slug}} for images. Never invent media slugs.
 - Use only classes, no <script>, no <style>, no event attributes.
-- Do not use {{designTokens.*}}; use standard utility classes or var(--cf-*) CSS variables.
+- Do not use {{designTokens.*}}, {{appearance.*}}, or {{site.*}}; use standard utility classes or var(--cf-*) CSS variables. These will be rejected.
+- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}
+- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}
 - CSS must be optional plain CSS only (no @import).`,
   component: `Return a JSON object with this exact shape:
 {"name":"...","slug":"lowercase-hyphen-slug","type":"header|footer|sidebar|section|carousel|breadcrumb|cta|custom","description":"...","html":"...","css":"..."}
 Rules:
-- Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, and other {{component:slug}} tags.
+- Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, and other {{component:slug}} tags. Valid component slugs are provided in the site context; never invent slugs.
 - Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.
-- Do not use {{designTokens.*}}; use standard utility classes or var(--cf-*) CSS variables.`,
+- Do not use {{designTokens.*}}, {{appearance.*}}, or {{site.*}}; use standard utility classes or var(--cf-*) CSS variables. These will be rejected.
+- Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}
+- Invalid tag examples: {{designTokens.background}}, {{appearance.container}}, {{site.url}}, {{component:nonexistent}}`,
   plugin: `Return a valid CFPress plugin manifest JSON object with this exact shape:
 {"slug":"lowercase-hyphen-slug","name":"...","version":"1.0.0","author":"...","description":"...","icon":"puzzle","sidebarMenu":[],"schemaSql":"","endpoints":[],"shortcodes":[],"adminView":{"type":"none"},"aiInstructions":"","settings":{}}
 Rules:
@@ -602,6 +606,18 @@ function normalizeAltText(raw: unknown): AltTextDraft {
     altText: stringValue(source.altText).slice(0, 500),
     aiDescription: stringValue(source.aiDescription).slice(0, 2000),
   };
+}
+
+const COMPONENT_TAG_PATTERN = /\{\{\s*component:([^{}]+?)\s*\}\}/g;
+
+function missingComponentTags(html: string, validSlugs: Set<string>): string[] {
+  const missing: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = COMPONENT_TAG_PATTERN.exec(html)) !== null) {
+    const slug = (match[1] ?? "").trim();
+    if (!validSlugs.has(slug)) missing.push(slug);
+  }
+  return missing;
 }
 
 function normalizePlugin(raw: unknown, prompt: string): PluginManifest {
@@ -710,6 +726,28 @@ export async function generateArtifact(env: Env, input: GenerateInput): Promise<
     case "alt-text":
       artifact = { kind: "alt-text", value: normalizeAltText(parsed) };
       break;
+  }
+
+  // Validate all {{component:slug}} tags reference existing components.
+  const htmlValue = (() => {
+    switch (artifact.kind) {
+      case "page": return artifact.value.html;
+      case "component": return artifact.value.html;
+      case "content": return artifact.value.html;
+      default: return "";
+    }
+  })();
+  if (htmlValue) {
+    const validSlugs = new Set(context.components.map((c) => c.slug));
+    const missing = missingComponentTags(htmlValue, validSlugs);
+    if (missing.length > 0) {
+      throw new AppError(
+        422,
+        "ai_missing_components",
+        `The generated HTML references unknown component(s): ${missing.join(", ")}. Use only existing component slugs or remove those tags.`,
+        { missing },
+      );
+    }
   }
 
   await run(
