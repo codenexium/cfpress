@@ -29,7 +29,7 @@ import {
 import { API_SCOPES, MAX_REVISIONS, RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
 import { z } from "zod";
 import { all, first, getSetting, logActivity, now, run, setSetting } from "../db/client";
-import { AppError, ok } from "../lib/response";
+import { AppError, fail, ok } from "../lib/response";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
 import { requestIp } from "../services/auth";
 import {
@@ -473,9 +473,14 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/pages/:id/publish", async (c) => {
-    const result = await publishPage(c.env, c.req.param("id"), new URL(c.req.url).origin);
-    await logActivity(c.env, { actorId: c.get("user")?.id ?? null, actorEmail: c.get("user")?.email ?? "system", action: "page.publish", entityType: "page", entityId: c.req.param("id"), ip: requestIp(c) });
-    return ok(c, { published: true, ...result });
+    try {
+      const result = await publishPage(c.env, c.req.param("id"), new URL(c.req.url).origin);
+      await logActivity(c.env, { actorId: c.get("user")?.id ?? null, actorEmail: c.get("user")?.email ?? "system", action: "page.publish", entityType: "page", entityId: c.req.param("id"), ip: requestIp(c) });
+      return ok(c, { published: true, ...result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return fail(c, 422, "publish_failed", message);
+    }
   });
 
   app.post("/api/admin/pages/:id/unpublish", async (c) => {
@@ -743,8 +748,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/blogs/:id/publish", async (c) => {
-    const result = await publishBlogPost(c.env, c.req.param("id"), new URL(c.req.url).origin);
-    return ok(c, { published: true, ...result });
+    try {
+      const result = await publishBlogPost(c.env, c.req.param("id"), new URL(c.req.url).origin);
+      return ok(c, { published: true, ...result });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return fail(c, 422, "publish_failed", message);
+    }
   });
 
   app.post("/api/admin/blogs/:id/unpublish", async (c) => {
