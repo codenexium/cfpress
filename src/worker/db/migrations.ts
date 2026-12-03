@@ -29,6 +29,13 @@ function splitSqlStatements(sql: string): string[] {
   return statements.filter((s) => s.length > 0);
 }
 
+const ALREADY_EXISTS = /duplicate column name|already exists|duplicate index|there is already an index/i;
+
+function isBenignMigrationError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return ALREADY_EXISTS.test(message);
+}
+
 async function applyMigrations(db: D1Database): Promise<void> {
   await db
     .prepare(
@@ -49,7 +56,11 @@ async function applyMigrations(db: D1Database): Promise<void> {
     const cleanSql = stripSqlComments(migration.sql);
     const statements = splitSqlStatements(cleanSql);
     for (const stmt of statements) {
-      await db.prepare(stmt).run();
+      try {
+        await db.prepare(stmt).run();
+      } catch (error) {
+        if (!isBenignMigrationError(error)) throw error;
+      }
     }
     await db
       .prepare("INSERT OR REPLACE INTO _cfpress_migrations (version, applied_at) VALUES (?, ?)")
