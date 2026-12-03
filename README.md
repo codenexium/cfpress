@@ -5,7 +5,7 @@
 CFPress is a modern publishing platform built entirely on Cloudflare Workers, D1, KV, and Workers AI. It replaces WordPress with a developer-first approach: no PHP, no monolithic runtime, no theme constraints.
 
 **Deploy to Cloudflare (primary):**
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://github.com)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/codenexium/cfpress)
 
 ---
 
