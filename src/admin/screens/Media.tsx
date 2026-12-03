@@ -51,6 +51,8 @@ export function MediaScreen() {
   const [editForm, setEditForm] = useState({ filename: "", altText: "", aiDescription: "" });
   const [toDelete, setToDelete] = useState<MediaView | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
+  const [importing, setImporting] = useState(false);
 
   async function pickFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -108,6 +110,51 @@ export function MediaScreen() {
       notify(errorMessage(cause), "danger");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function importFromUrl() {
+    if (!importUrl.trim()) return;
+    setImporting(true);
+    try {
+      const response = await fetch(importUrl);
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const contentType = response.headers.get("content-type") ?? "";
+      if (!contentType.startsWith("image/")) {
+        throw new Error("URL does not point to an image");
+      }
+      const arrayBuffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = "";
+      const chunkSize = 8192;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+      const base64 = btoa(binary);
+      const dataUrl = `data:${contentType};base64,${base64}`;
+      const { width, height } = await loadImageSize(dataUrl);
+      const webpDataUrl = await downscaleToWebp(dataUrl, 2000, 0.9);
+      const thumbnailDataUrl = await makeThumbnail(webpDataUrl, 480);
+      const urlObj = new URL(importUrl);
+      const base = urlObj.pathname.split("/").pop() || "imported-image";
+      const slug = slugify(base) || `image-${Date.now()}`;
+      setPending({
+        dataUrl: webpDataUrl,
+        thumbnailDataUrl,
+        width,
+        height,
+        originalName: base,
+        slug,
+        altText: "",
+        aiDescription: "",
+        aiSuggested: false,
+      });
+      setImportUrl("");
+      notify("Image imported from URL", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -205,6 +252,23 @@ export function MediaScreen() {
           Refresh
         </Button>
       </div>
+
+      <Card>
+        <Field label="Import image from URL" hint="Paste a direct image URL (e.g. Unsplash, Pexels, Pixabay direct link)">
+          <TextInput
+            value={importUrl}
+            onChange={(event) => setImportUrl(event.target.value)}
+            placeholder="https://example.com/image.jpg"
+          />
+        </Field>
+        <Button
+          variant="primary"
+          onClick={() => void importFromUrl()}
+          disabled={importing || !importUrl.trim()}
+        >
+          {importing ? "Importing…" : "Import from URL"}
+        </Button>
+      </Card>
 
       {list.loading && !list.data ? <Spinner label="Loading media" /> : null}
       {list.error ? <ErrorState message={list.error} onRetry={list.reload} /> : null}

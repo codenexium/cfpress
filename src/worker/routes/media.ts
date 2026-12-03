@@ -11,7 +11,15 @@ import { requestIp } from "../services/auth";
 function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mime: string } {
   const match = /^data:(image\/(?:webp|png|jpeg));base64,(.+)$/i.exec(dataUrl);
   if (!match?.[1] || !match[2]) throw new AppError(400, "invalid_image", "Invalid image data");
-  const bytes = base64UrlDecode(match[2]);
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlDecode(match[2]);
+  } catch {
+    // Fallback: standard base64 (canvas.toDataURL emits standard +/ alphabet)
+    const binary = atob(match[2]);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  }
   if (bytes.byteLength > MAX_MEDIA_BYTES) throw new AppError(413, "too_large", "Image exceeds the 20 MB limit");
   return { bytes, mime: match[1] };
 }
