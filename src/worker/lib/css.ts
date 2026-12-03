@@ -97,12 +97,13 @@ export async function generatePageCss(
   extraCss = "",
 ): Promise<string> {
   const generator = await getGenerator(tokens);
-  // Replace unresolved {{designTokens.X}} template references (emitted by some AI
-  // providers) with the corresponding CSS variable so UnoCSS arbitrary values
-  // such as bg-[...] resolve gracefully instead of throwing "Unknown token".
+  // Replace unresolved {{designTokens.X}} / {{appearance.X}} template references
+  // (emitted by some AI providers) with the corresponding CSS variable so UnoCSS
+  // arbitrary values such as bg-[...] resolve gracefully instead of throwing
+  // "Unknown token".
   const sanitizedHtml = html.replace(
-    /\{\{designTokens\.([a-zA-Z0-9_-]+)\}\}/g,
-    "var(--cf-$1)",
+    /\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g,
+    "var(--cf-$2)",
   );
   const { css } = await generator.generate(sanitizedHtml);
   return [

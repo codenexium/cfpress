@@ -278,7 +278,14 @@ export async function renderPageDocument(
   const appearance = await getAppearance(env);
   const name = await siteName(env);
   const tagline = await siteTagline(env);
-  let body = await resolveTags(state, page.html);
+  // Strip unresolved {{designTokens.X}} / {{appearance.X}} template references
+  // (emitted by some AI providers) so they don't reach the tag parser as
+  // unknown tag kinds. Replace with the corresponding CSS variable.
+  const pageHtml = page.html.replace(
+    /\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g,
+    "var(--cf-$2)",
+  );
+  let body = await resolveTags(state, pageHtml);
 
   if (page.include_header && appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
