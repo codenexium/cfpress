@@ -102,10 +102,9 @@ export async function generatePageCss(
   // {{designTokens.primary]]], with the corresponding CSS variable so UnoCSS
   // arbitrary values such as bg-[...] resolve gracefully instead of throwing
   // "Unknown token".
-  const sanitizedHtml = html.replace(
-    /\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)[^\s}>]*\s*\}\?/g,
-    "var(--cf-$2)",
-  );
+  const sanitizedHtml = html
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g, "var(--cf-$2)")
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ");
   const { css } = await generator.generate(sanitizedHtml);
   return [
     ":root{",
