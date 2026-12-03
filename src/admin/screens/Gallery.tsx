@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2, Wand2 } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { GalleryView, MediaView, Paged } from "../types";
 import { useAsync } from "../hooks";
@@ -190,6 +190,9 @@ function GalleryEditor({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [dryRunHtml, setDryRunHtml] = useState<string | null>(null);
+  const [dryRunErrors, setDryRunErrors] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (loaded.data) setDraft(fromView(loaded.data));
@@ -273,6 +276,19 @@ function GalleryEditor({ id }: { id: string }) {
     }
   }
 
+  async function dryRun() {
+    setBusy(true);
+    try {
+      const result = await api<{ html: string | null; warnings: string[]; errors: string[] }>(`/api/admin/galleries/${id}/dry-run`, { method: "POST" });
+      setDryRunHtml(result.html ?? null);
+      setDryRunErrors([...(result.warnings ?? []), ...(result.errors ?? [])]);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loaded.loading && !loaded.data && !isNew) return <Spinner label="Loading gallery" />;
   if (loaded.error) return <ErrorState message={loaded.error} onRetry={loaded.reload} />;
 
@@ -289,6 +305,11 @@ function GalleryEditor({ id }: { id: string }) {
             <Button variant="primary" icon={<Save size={15} />} onClick={() => void save()} disabled={saving}>
               {saving ? "Saving…" : "Save"}
             </Button>
+            {!isNew ? (
+              <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy}>
+                {busy ? "Checking…" : "Preview"}
+              </Button>
+            ) : null}
           </>
         }
       />
@@ -425,6 +446,37 @@ function GalleryEditor({ id }: { id: string }) {
             Done
           </Button>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(dryRunHtml)}
+        title="Preview results"
+        onClose={() => { setDryRunHtml(null); setDryRunErrors([]); }}
+        wide
+      >
+        {dryRunErrors.length > 0 ? (
+          <div className="stack" style={{ gap: "0.75rem" }}>
+            <div className="card tone-danger" style={{ padding: "1rem", borderRadius: "6px", background: "var(--cf-danger)", color: "white" }}>
+              <strong style={{ display: "block", marginBottom: "0.5rem" }}>Publish would fail</strong>
+              <ul style={{ margin: 0, paddingLeft: "1.25rem", fontSize: "0.9rem" }}>
+                {dryRunErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+            {dryRunHtml ? (
+              <div>
+                <p className="small muted">Partial render below:</p>
+                <iframe title="Gallery preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "50vh", border: "1px solid var(--cf-border)", borderRadius: "6px" }} />
+              </div>
+            ) : null}
+          </div>
+        ) : dryRunHtml ? (
+          <div>
+            <p className="small muted">No issues found. Publish should succeed.</p>
+            <iframe title="Gallery preview" src={`data:text/html;charset=utf-8,${encodeURIComponent(dryRunHtml)}`} style={{ width: "100%", height: "50vh", border: 0 }} />
+          </div>
+        ) : null}
       </Modal>
 
       <ConfirmDialog

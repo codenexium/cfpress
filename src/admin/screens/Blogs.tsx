@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, Eye, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { AiGenerationResult, Paged, PostView, TaxonomyView } from "../types";
 import { useAsync, useDebounced } from "../hooks";
@@ -419,7 +419,6 @@ function PostEditor({ id }: { id: string }) {
   const [draft, setDraft] = useState<PostDraft>(blank);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dryRunHtml, setDryRunHtml] = useState<string | null>(null);
   const [dryRunErrors, setDryRunErrors] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -510,18 +509,6 @@ function PostEditor({ id }: { id: string }) {
     }
   }
 
-  async function preview() {
-    setBusy("preview");
-    try {
-      const result = await api<{ url: string }>(`/api/admin/blogs/${id}/preview`, { method: "POST" });
-      setPreviewUrl(result.url);
-    } catch (cause) {
-      notify(errorMessage(cause), "danger");
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function dryRun() {
     setBusy("dry-run");
     try {
@@ -601,14 +588,9 @@ function PostEditor({ id }: { id: string }) {
               Back
             </Button>
             {!isNew ? (
-              <>
-                <Button icon={<Eye size={15} />} onClick={() => void preview()} disabled={busy === "preview"}>
-                  Preview
-                </Button>
-                <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy === "dry-run"}>
-                  {busy === "dry-run" ? "Checking…" : "Dry run"}
-                </Button>
-              </>
+              <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy === "dry-run"}>
+                {busy === "dry-run" ? "Checking…" : "Preview"}
+              </Button>
             ) : null}
             <Button variant="primary" icon={<Save size={15} />} onClick={() => void save()} disabled={saving}>
               {saving ? "Saving…" : "Save"}
@@ -755,10 +737,6 @@ function PostEditor({ id }: { id: string }) {
           </Card>
         </div>
       </div>
-
-      <Modal open={Boolean(previewUrl)} title="Preview" onClose={() => setPreviewUrl(null)} wide>
-        {previewUrl ? <iframe title="Post preview" src={previewUrl} style={{ width: "100%", height: "70vh", border: 0 }} /> : null}
-      </Modal>
 
       <Modal
         open={Boolean(dryRunHtml)}

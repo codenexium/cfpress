@@ -318,24 +318,63 @@ export async function dryRunRenderComponent(
   options: { origin: string },
 ): Promise<DryRunResult> {
   const errors: string[] = [];
-  const state = await stateFor(env, options.origin, true);
-  try {
+  const runRender = async (strict: boolean): Promise<DryRunResult> => {
+    const state = await stateFor(env, options.origin, strict);
+    const appearance = await getAppearance(env);
     const resolved = await resolveTags(state, stripTemplateTokens(component.html));
-    const css = state.css.join("\n");
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Component preview</title><style>${css}</style></head><body>${resolved}</body></html>`;
+    const tokens = await designTokens(env);
+    const appearanceCss = appearance.globalCss ?? "";
+    const css = await generatePageCss(tokens, resolved, [appearanceCss, ...state.css].join("\n"));
+    const html = documentShell({
+      title: "Component preview",
+      description: "",
+      canonical: `${options.origin}/`,
+      body: resolved,
+      css,
+      scripts: state.scripts,
+      allowScripts: true,
+    });
     return { html, warnings: [], errors };
+  };
+  try {
+    return await runRender(true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     errors.push(message);
     try {
-      const state2 = await stateFor(env, options.origin, false);
-      const resolved = await resolveTags(state2, stripTemplateTokens(component.html));
-      const css = state2.css.join("\n");
-      const html = `<!doctype html><html><head><meta charset="utf-8"><title>Component preview</title><style>${css}</style></head><body>${resolved}</body></html>`;
-      return { html, warnings: [], errors };
+      return await runRender(false);
     } catch {
       return { html: null, warnings: [], errors };
     }
+  }
+}
+
+export async function dryRunRenderGallery(
+  env: Env,
+  gallery: Pick<GalleryRow, "slug">,
+  options: { origin: string },
+): Promise<DryRunResult> {
+  const errors: string[] = [];
+  try {
+    const rendered = await renderGallery(env, gallery.slug);
+    const state = await stateFor(env, options.origin, true);
+    const tokens = await designTokens(env);
+    const appearance = await getAppearance(env);
+    const css = await generatePageCss(tokens, rendered, appearance.globalCss ?? "");
+    const html = documentShell({
+      title: "Gallery preview",
+      description: "",
+      canonical: `${options.origin}/`,
+      body: rendered,
+      css,
+      scripts: state.scripts,
+      allowScripts: true,
+    });
+    return { html, warnings: [], errors };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push(message);
+    return { html: null, warnings: [], errors };
   }
 }
 

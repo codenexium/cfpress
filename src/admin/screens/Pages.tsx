@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, Eye, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { AiGenerationResult, PageView, Paged, RevisionView } from "../types";
 import { useAsync, useDebounced } from "../hooks";
@@ -287,7 +287,6 @@ function PageEditor({ id }: { id: string }) {
   const [draft, setDraft] = useState<PageDraft>(blankDraft);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dryRunHtml, setDryRunHtml] = useState<string | null>(null);
   const [dryRunErrors, setDryRunErrors] = useState<string[]>([]);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
@@ -397,18 +396,6 @@ function PageEditor({ id }: { id: string }) {
     }
   }
 
-  async function preview() {
-    setBusy("preview");
-    try {
-      const result = await api<{ url: string }>(`/api/admin/pages/${id}/preview`, { method: "POST" });
-      setPreviewUrl(result.url);
-    } catch (cause) {
-      notify(errorMessage(cause), "danger");
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function dryRun() {
     setBusy("dry-run");
     try {
@@ -485,14 +472,9 @@ function PageEditor({ id }: { id: string }) {
               Back
             </Button>
             {!isNew ? (
-              <>
-                <Button icon={<Eye size={15} />} onClick={() => void preview()} disabled={busy === "preview"}>
-                  Preview
-                </Button>
-                <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy === "dry-run"}>
-                  {busy === "dry-run" ? "Checking…" : "Dry run"}
-                </Button>
-              </>
+              <Button variant="subtle" icon={<Bug size={15} />} onClick={() => void dryRun()} disabled={busy === "dry-run"}>
+                {busy === "dry-run" ? "Checking…" : "Preview"}
+              </Button>
             ) : null}
             <Button variant="primary" icon={<Save size={15} />} onClick={() => void save()} disabled={saving}>
               {saving ? "Saving…" : "Save"}
@@ -574,11 +556,11 @@ function PageEditor({ id }: { id: string }) {
                   {busy === "unpublish" ? "Unpublishing…" : "Unpublish"}
                 </Button>
               ) : null}
+              <Button variant="subtle" icon={<Sparkles size={15} />} onClick={() => setAiOpen(true)}>
+                Generate with AI
+              </Button>
               {!isNew ? (
                 <>
-                  <Button variant="subtle" icon={<Sparkles size={15} />} onClick={() => setAiOpen(true)}>
-                    Generate with AI
-                  </Button>
                   <Button onClick={() => setRevisionsOpen(true)}>Revision history</Button>
                   <Button variant="danger" icon={<Trash2 size={15} />} onClick={() => setConfirmDelete(true)}>
                     Delete page
@@ -620,10 +602,6 @@ function PageEditor({ id }: { id: string }) {
           </Card>
         </div>
       </div>
-
-      <Modal open={Boolean(previewUrl)} title="Preview" onClose={() => setPreviewUrl(null)} wide>
-        {previewUrl ? <iframe title="Page preview" src={previewUrl} style={{ width: "100%", height: "70vh", border: 0 }} /> : null}
-      </Modal>
 
       <Modal
         open={Boolean(dryRunHtml)}

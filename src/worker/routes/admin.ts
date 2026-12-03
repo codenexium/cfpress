@@ -38,6 +38,7 @@ import {
 } from "../services/preview";
 import {
   dryRunRenderComponent,
+  dryRunRenderGallery,
   dryRunRenderPage,
   dryRunRenderPost,
 } from "../services/render";
@@ -864,6 +865,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     if (!row) throw new AppError(404, "not_found", "Gallery not found");
     const items = await all<GalleryItemRow>(c.env.DB, "SELECT * FROM gallery_items WHERE gallery_id = ? ORDER BY sort_order", row.id);
     return ok(c, { gallery: galleryView(row, items) });
+  });
+
+  app.post("/api/admin/galleries/:id/dry-run", async (c) => {
+    const row = await first<GalleryRow>(c.env.DB, "SELECT * FROM galleries WHERE id = ?", c.req.param("id"));
+    if (!row) throw new AppError(404, "not_found", "Gallery not found");
+    const result = await dryRunRenderGallery(c.env, row, { origin: new URL(c.req.url).origin });
+    return ok(c, result);
   });
 
   app.post("/api/admin/galleries", async (c) => {

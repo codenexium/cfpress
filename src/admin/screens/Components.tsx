@@ -349,7 +349,7 @@ function ComponentEditor({ id }: { id: string }) {
             {!isNew ? (
               <>
                 <Button icon={<Eye size={15} />} onClick={() => void dryRun()} disabled={busy}>
-                  {busy ? "Checking…" : "Dry run"}
+                  {busy ? "Checking…" : "Preview"}
                 </Button>
               </>
             ) : null}
