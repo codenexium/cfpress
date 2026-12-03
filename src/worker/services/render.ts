@@ -9,7 +9,7 @@ import type {
 } from "../../shared/types";
 import { parseTags } from "../../shared/tags";
 import { all, first, getSetting } from "../db/client";
-import { designTokens, getAppearance, getBusinessProfile, siteName, siteTagline } from "./settings";
+import { designTokens, getAppearance, getBusinessProfile, siteName, siteTagline, siteUrl } from "./settings";
 import { escapeAttribute, escapeHtml, sha256Hex } from "../lib/crypto";
 import { generatePageCss } from "../lib/css";
 import { stripActiveContent } from "../lib/html";
@@ -25,10 +25,11 @@ export class RenderError extends Error {
 // (emitted by some AI providers), including malformed/unclosed forms such as
 // {{designTokens.primary]]], so they never reach the tag parser as unknown or
 // unclosed tags. Replace with the corresponding CSS variable.
-export function stripTemplateTokens(html: string): string {
+export function stripTemplateTokens(html: string, siteUrlValue = ""): string {
   return html
     .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g, "var(--cf-$2)")
-    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ");
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ")
+    .replace(/\{\{site\.url\}\}/g, siteUrlValue);
 }
 
 interface PluginManifestView {
@@ -288,20 +289,22 @@ export async function renderPageDocument(
   const appearance = await getAppearance(env);
   const name = await siteName(env);
   const tagline = await siteTagline(env);
-  // Strip unresolved {{designTokens.X}} / {{appearance.X}} template references
+  const siteUrlValue = await siteUrl(env);
+  // Strip unresolved {{designTokens.X}} / {{appearance.X}} / {{site.url}} template references
   // (emitted by some AI providers), including malformed/unclosed forms such as
   // {{designTokens.primary]]], so they never reach the tag parser as unknown or
-  // unclosed tags. Replace with the corresponding CSS variable.
+  // unclosed tags. Replace with the corresponding CSS variable or site URL.
   let pageHtml = page.html
     .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\}\}/g, "var(--cf-$2)")
-    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ");
+    .replace(/\{\{(designTokens|appearance)\.([a-zA-Z0-9_-]+)\]+\s*/g, "var(--cf-$2) ")
+    .replace(/\{\{site\.url\}\}/g, siteUrlValue);
   let body = await resolveTags(state, pageHtml);
 
   if (page.include_header && appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
       state.stack.push(component.slug);
-      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
+      body = `${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}${body}`;
       state.stack.pop();
       if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
@@ -310,7 +313,7 @@ export async function renderPageDocument(
     const component = state.components.get(appearance.defaultFooterComponent);
     if (component) {
       state.stack.push(component.slug);
-      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html))}`;
+      body = `${body}${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}`;
       state.stack.pop();
       if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
@@ -368,6 +371,7 @@ export async function renderBlogIndex(
   const state = await stateFor(env, options.origin, false);
   const appearance = await getAppearance(env);
   const name = await siteName(env);
+  const siteUrlValue = await siteUrl(env);
   const cards = posts
     .map((post) => {
       const image = post.cover_slug
@@ -381,7 +385,7 @@ export async function renderBlogIndex(
   if (appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
-      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
+      body = `${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}${body}`;
       if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
@@ -415,6 +419,7 @@ export async function renderBlogPost(
   const state = await stateFor(env, options.origin, false);
   const appearance = await getAppearance(env);
   const name = await siteName(env);
+  const siteUrlValue = await siteUrl(env);
   const category = post.category_id
     ? await first<{ name: string; slug: string }>(env.DB, "SELECT name, slug FROM blog_categories WHERE id = ?", post.category_id)
     : null;
@@ -428,7 +433,7 @@ export async function renderBlogPost(
   if (post.include_header && appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
     if (component) {
-      body = `${await resolveTags(state, stripTemplateTokens(component.html))}${body}`;
+      body = `${await resolveTags(state, stripTemplateTokens(component.html, siteUrlValue))}${body}`;
       if (component.css) state.css.push(stripTemplateTokens(component.css));
     }
   }
