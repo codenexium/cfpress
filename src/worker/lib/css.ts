@@ -97,7 +97,14 @@ export async function generatePageCss(
   extraCss = "",
 ): Promise<string> {
   const generator = await getGenerator(tokens);
-  const { css } = await generator.generate(html);
+  // Replace unresolved {{designTokens.X}} template references (emitted by some AI
+  // providers) with the corresponding CSS variable so UnoCSS arbitrary values
+  // such as bg-[...] resolve gracefully instead of throwing "Unknown token".
+  const sanitizedHtml = html.replace(
+    /\{\{designTokens\.([a-zA-Z0-9_-]+)\}\}/g,
+    "var(--cf-$1)",
+  );
+  const { css } = await generator.generate(sanitizedHtml);
   return [
     ":root{",
     tokensToCssVariables(tokens),

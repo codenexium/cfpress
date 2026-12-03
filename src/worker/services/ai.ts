@@ -496,12 +496,14 @@ Rules:
 - Use semantic HTML with Tailwind-compatible utility classes. Tailwind is generated at publish time.
 - Use {{business.field}} for business details and {{media:slug}} for images. Never invent media slugs.
 - Use only classes, no <script>, no <style>, no event attributes.
+- Do not use {{designTokens.*}}; use standard utility classes or var(--cf-*) CSS variables.
 - CSS must be optional plain CSS only (no @import).`,
   component: `Return a JSON object with this exact shape:
 {"name":"...","slug":"lowercase-hyphen-slug","type":"header|footer|sidebar|section|carousel|breadcrumb|cta|custom","description":"...","html":"...","css":"..."}
 Rules:
 - Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, and other {{component:slug}} tags.
-- Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.`,
+- Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.
+- Do not use {{designTokens.*}}; use standard utility classes or var(--cf-*) CSS variables.`,
   plugin: `Return a valid CFPress plugin manifest JSON object with this exact shape:
 {"slug":"lowercase-hyphen-slug","name":"...","version":"1.0.0","author":"...","description":"...","icon":"puzzle","sidebarMenu":[],"schemaSql":"","endpoints":[],"shortcodes":[],"adminView":{"type":"none"},"aiInstructions":"","settings":{}}
 Rules:
