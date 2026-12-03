@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { DEFAULT_AI_MODEL, type AiProvider } from "../../shared/constants";
+import { DEFAULT_AI_MODEL, DEFAULT_IMAGE_MODEL, type AiProvider, MAX_MEDIA_BYTES } from "../../shared/constants";
 import type { AiConfig, PluginManifest } from "../../shared/schemas";
 import { pluginManifestSchema } from "../../shared/schemas";
 import { all, now, run } from "../db/client";
@@ -498,12 +498,20 @@ export interface AltTextDraft {
   aiDescription: string;
 }
 
+export interface ImageArtifact {
+  dataUrl: string;
+  mime: string;
+  width: number;
+  height: number;
+}
+
 export type GeneratedArtifact =
   | { kind: "page"; value: PageDraft }
   | { kind: "component"; value: ComponentDraft }
   | { kind: "plugin"; value: PluginManifest }
   | { kind: "content"; value: BlogDraft }
-  | { kind: "alt-text"; value: AltTextDraft };
+  | { kind: "alt-text"; value: AltTextDraft }
+  | { kind: "image"; value: ImageArtifact };
 
 const GENERATION_INSTRUCTIONS: Record<string, string> = {
   page: `Return a JSON object with this exact shape:
@@ -538,10 +546,11 @@ Rules:
 - Write an article body in semantic HTML with Tailwind-compatible utility classes. No <script>, <style>, or event attributes.`,
   "alt-text": `Return a JSON object with this exact shape: {"altText":"...","aiDescription":"..."}
 The alt text must be concise and descriptive (under 160 characters). The description may add context for AI retrieval.`,
+  image: `Generate an image matching the prompt. Workers AI text-to-image returns a PNG image.`,
 };
 
 export interface GenerateInput {
-  kind: "page" | "component" | "plugin" | "alt-text" | "content";
+  kind: "page" | "component" | "plugin" | "alt-text" | "content" | "image";
   prompt: string;
   context: Record<string, unknown>;
   provider?: AiProvider;
@@ -667,7 +676,91 @@ function normalizePlugin(raw: unknown, prompt: string): PluginManifest {
   return parsed.data;
 }
 
+function extractImageBase64(raw: unknown): string | null {
+  const source = record(raw);
+  const image = source.image;
+  if (typeof image === "string") return image;
+  if (image instanceof ArrayBuffer || ArrayBuffer.isView(image)) {
+    const bytes =
+      image instanceof ArrayBuffer
+        ? new Uint8Array(image)
+        : new Uint8Array(image.buffer, image.byteOffset, image.byteLength);
+    let binary = "";
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+  return null;
+}
+
+async function generateImage(env: Env, input: GenerateInput): Promise<GenerateResult> {
+  const config = await getAiConfig(env);
+  const provider = input.provider ?? config.provider;
+  const model = input.model ?? DEFAULT_IMAGE_MODEL;
+  if (provider !== "workers-ai" || !env.AI) {
+    throw new AppError(503, "ai_unavailable", "Image generation requires the Workers AI binding");
+  }
+  const generationId = randomId("aig");
+  const started = now();
+  let raw: unknown;
+  try {
+    raw = await env.AI.run(model, { prompt: input.prompt });
+  } catch (error) {
+    await run(
+      env.DB,
+      `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, error, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, '{}', 'failed', ?, ?, ?)`,
+      generationId,
+      provider,
+      model,
+      "image",
+      input.prompt.slice(0, 12_000),
+      error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+      input.createdBy ?? null,
+      started,
+    );
+    throw error;
+  }
+
+  const imageBase64 = extractImageBase64(raw);
+  if (!imageBase64) {
+    throw new AppError(502, "ai_invalid_image", "The image generation returned no image data.");
+  }
+  const dataUrl = `data:image/png;base64,${imageBase64}`;
+  if (new TextEncoder().encode(dataUrl).byteLength > MAX_MEDIA_BYTES) {
+    throw new AppError(413, "too_large", "Generated image exceeds the 20 MB limit");
+  }
+
+  await run(
+    env.DB,
+    `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, tokens_in, tokens_out, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'succeeded', 0, 0, ?, ?)`,
+    generationId,
+    provider,
+    model,
+    "image",
+    input.prompt.slice(0, 12_000),
+    JSON.stringify({ bytes: dataUrl.length }),
+    input.createdBy ?? null,
+    started,
+  );
+
+  return {
+    artifact: { kind: "image", value: { dataUrl, mime: "image/png", width: 0, height: 0 } },
+    provider,
+    model,
+    tokensIn: 0,
+    tokensOut: 0,
+    generationId,
+  };
+}
+
 export async function generateArtifact(env: Env, input: GenerateInput): Promise<GenerateResult> {
+  if (input.kind === "image") {
+    return generateImage(env, input);
+  }
   const config = await getAiConfig(env);
   const provider = input.provider ?? config.provider;
   const model = input.model ?? config.model;

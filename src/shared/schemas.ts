@@ -231,7 +231,7 @@ export const settingsPatchSchema = z.object({
 });
 
 export const aiGenerateSchema = z.object({
-  kind: z.enum(["page", "component", "plugin", "alt-text", "content"]),
+  kind: z.enum(["page", "component", "plugin", "alt-text", "content", "image"]),
   prompt: z.string().min(3).max(12_000),
   context: z.record(z.string(), z.unknown()).default({}),
   provider: z.enum(AI_PROVIDERS).optional(),

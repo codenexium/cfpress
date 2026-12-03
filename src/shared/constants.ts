@@ -129,6 +129,7 @@ export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
 };
 
 export const DEFAULT_AI_MODEL = AI_PROVIDER_PRESETS["workers-ai"].model;
+export const DEFAULT_IMAGE_MODEL = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
 export const DEFAULT_AI_SYSTEM_PROMPT =
   "You are CFPress AI, an expert assistant for a Cloudflare-native CMS. Generate clean, accessible, responsive HTML/CSS that works with CFPress components, shortcodes, and design tokens. Prefer semantic markup, mobile-first layouts, and clear content structure. When returning structured output, follow the requested schema exactly.";
 
