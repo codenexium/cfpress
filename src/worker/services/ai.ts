@@ -519,6 +519,7 @@ const GENERATION_INSTRUCTIONS: Record<string, string> = {
 Rules:
 - Compose the page from reusable components using {{component:slug}} tags whenever a matching component exists. Valid component slugs are provided in the site context; never invent slugs.
 - Embed blog content using {{blog-list}} for recent posts or {{blog-post:slug}} for a single post. Valid post slugs are provided in the site context; never invent slugs.
+- {{blog-list}} and {{blog-post:slug}} render their own content and empty state. Do not add static placeholder, "no posts found", or fallback markup next to them.
 - Use semantic HTML with Tailwind-compatible utility classes. Tailwind/UnoCSS is generated at publish time.
 - Use {{business.field}} for business details and {{media:slug}} for images. Never invent media slugs.
 - Use only classes, no <script>, no <style>, no event attributes.
@@ -530,6 +531,7 @@ Rules:
 {"name":"...","slug":"lowercase-hyphen-slug","type":"header|footer|sidebar|section|carousel|breadcrumb|cta|custom","description":"...","html":"...","css":"..."}
 Rules:
 - Component HTML is a self-contained fragment that may use {{business.field}}, {{media:slug}}, {{blog-list}}, {{blog-post:slug}}, and other {{component:slug}} tags. Valid component and post slugs are provided in the site context; never invent slugs.
+- {{blog-list}} and {{blog-post:slug}} render their own content and empty state. Do not add static placeholder, "no posts found", or fallback markup next to them.
 - Use Tailwind-compatible utility classes. No <script>, <style>, or event attributes.
 - Do not use {{designTokens.*}}, {{appearance.*}}, or {{site.*}}; use standard utility classes or var(--cf-*) CSS variables. These will be rejected.
 - Valid tag examples: {{component:main-header}}, {{business.name}}, {{media:hero-image}}, {{blog-list}}, {{blog-post:my-post}}
