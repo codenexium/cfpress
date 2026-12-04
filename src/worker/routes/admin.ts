@@ -1086,6 +1086,15 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     return ok(c, { security: input });
   });
 
+  app.get("/api/admin/settings/image-providers", async (c) => {
+    const config = await getImageProviderConfig(c.env);
+    return ok(c, {
+      unsplash: { ...config.unsplash, apiKey: config.unsplash.apiKey ? "••••••••" : "" },
+      pexels: { ...config.pexels, apiKey: config.pexels.apiKey ? "••••••••" : "" },
+      pixabay: { ...config.pixabay, apiKey: config.pixabay.apiKey ? "••••••••" : "" },
+    });
+  });
+
   app.put("/api/admin/settings/image-providers", async (c) => {
     const input = imageProviderSettingsSchema.parse(await c.req.json());
     const existing = await getImageProviderConfig(c.env);
