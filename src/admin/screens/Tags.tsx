@@ -39,7 +39,8 @@ const codeStyle: CSSProperties = {
 };
 
 function buildEntries(data: TagsResponse): TagEntry[] {
-  const { inventory } = data;
+  const inventory = data?.inventory;
+  if (!inventory) return [];
   const entries: TagEntry[] = [];
   for (const item of inventory.components) {
     entries.push({ kind: "component", tag: `{{component:${item.slug}}}`, label: item.name || item.slug });
@@ -71,7 +72,7 @@ function buildEntries(data: TagsResponse): TagEntry[] {
 
 export function TagsScreen() {
   const { notify } = useToast();
-  const data = useAsync(() => api<TagsResponse>("/api/admin/tags"));
+  const data = useAsync(() => api<TagsResponse>("/api/admin/tag-reference"));
   const [query, setQuery] = useState("");
 
   const entries = useMemo(() => (data.data ? buildEntries(data.data) : []), [data.data]);

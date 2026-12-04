@@ -74,7 +74,7 @@ const DEFINITIONS: TagDefinition[] = [
 ];
 
 export function registerTagRoutes(app: Hono<AppEnv>): void {
-  app.get("/api/admin/tags", async (c) => {
+  app.get("/api/admin/tag-reference", async (c) => {
     const [components, galleries, media, posts, pluginRows, business] = await Promise.all([
       all<{ slug: string; name: string }>(c.env.DB, "SELECT slug, name FROM components ORDER BY name ASC"),
       all<{ slug: string; name: string }>(c.env.DB, "SELECT slug, name FROM galleries ORDER BY name ASC"),
