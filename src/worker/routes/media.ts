@@ -7,6 +7,116 @@ import { all, first, logActivity, now, run } from "../db/client";
 import { base64UrlDecode, randomId } from "../lib/crypto";
 import { AppError, ok } from "../lib/response";
 import { requestIp } from "../services/auth";
+import { z } from "zod";
+import { getImageProviderConfig } from "../services/settings";
+import { storeImportedImage } from "../services/media-store";
+
+const IMAGE_PROVIDERS: Record<string, { base: string; keyParam: string }> = {
+  unsplash: { base: "https://api.unsplash.com/search/photos", keyParam: "Authorization" },
+  pexels: { base: "https://api.pexels.com/v1/search", keyParam: "Authorization" },
+  pixabay: { base: "https://pixabay.com/api/", keyParam: "key" },
+};
+
+function imageSlug(provider: string, sourceId: string | number, fallback: string): string {
+  return slugify(`${provider}-${sourceId}`) || slugify(fallback) || `image-${Date.now()}`;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-+$)/g, "")
+    .slice(0, 120);
+}
+
+async function providerSearch(
+  provider: string,
+  query: string,
+  limit: number,
+  apiKey: string,
+): Promise<Array<{ url: string; alt: string; sourceId: string; provider: string }>> {
+  const config = IMAGE_PROVIDERS[provider];
+  if (!config) throw new AppError(400, "unknown_provider", `Unknown image provider "${provider}"`);
+
+  let url: string;
+  let headers: Record<string, string> = {};
+  if (provider === "unsplash") {
+    url = `${config.base}?query=${encodeURIComponent(query)}&per_page=${Math.min(limit, 30)}&orientation=landscape`;
+    headers["Authorization"] = `Client-ID ${apiKey}`;
+  } else if (provider === "pexels") {
+    url = `${config.base}?query=${encodeURIComponent(query)}&per_page=${Math.min(limit, 20)}`;
+    headers["Authorization"] = apiKey;
+  } else if (provider === "pixabay") {
+    url = `${config.base}?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&per_page=${Math.min(limit, 50)}&image_type=photo`;
+  } else {
+    throw new AppError(400, "unknown_provider", `Unknown image provider "${provider}"`);
+  }
+
+  const response = await fetch(url, { headers });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new AppError(422, "provider_error", `${provider} search failed: ${response.status} ${text.slice(0, 200)}`);
+  }
+  const data = (await response.json()) as unknown;
+
+  const results: Array<{ url: string; alt: string; sourceId: string; provider: string }> = [];
+  if (provider === "unsplash") {
+    const photos = (data as { results?: unknown[] }).results ?? [];
+    for (const photo of photos) {
+      const p = photo as Record<string, unknown>;
+      const urls = p["urls"] as Record<string, unknown> | undefined;
+      const imageUrl = typeof urls?.regular === "string" ? (urls.regular as string) : "";
+      if (!imageUrl) continue;
+      results.push({
+        url: imageUrl,
+        alt: typeof p.alt_description === "string" ? (p.alt_description as string) : query,
+        sourceId: String(p.id ?? ""),
+        provider: "unsplash",
+      });
+    }
+  } else if (provider === "pexels") {
+    const photos = (data as { photos?: unknown[] }).photos ?? [];
+    for (const photo of photos) {
+      const p = photo as Record<string, unknown>;
+      const src = p["src"] as Record<string, unknown> | undefined;
+      const imageUrl = typeof src?.large === "string" ? (src.large as string) : typeof src?.medium === "string"
+        ? (src.medium as string)
+        : "";
+      if (!imageUrl) continue;
+      results.push({
+        url: imageUrl,
+        alt: typeof p.alt === "string" ? (p.alt as string) : query,
+        sourceId: String(p.id ?? ""),
+        provider: "pexels",
+      });
+    }
+  } else if (provider === "pixabay") {
+    const hits = (data as { hits?: unknown[] }).hits ?? [];
+    for (const hit of hits) {
+      const h = hit as Record<string, unknown>;
+      const imageUrl = typeof h.webformatURL === "string" ? (h.webformatURL as string) : typeof h.largeImageURL === "string"
+        ? (h.largeImageURL as string)
+        : "";
+      if (!imageUrl) continue;
+      results.push({
+        url: imageUrl,
+        alt: typeof h.tags === "string" ? (h.tags as string) : query,
+        sourceId: String(h.id ?? ""),
+        provider: "pixabay",
+      });
+    }
+  }
+  return results;
+}
+
+async function fetchImageBytes(imageUrl: string): Promise<{ bytes: Uint8Array; mime: string }> {
+  const response = await fetch(imageUrl, { redirect: "follow" });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.startsWith("image/")) throw new Error("URL does not point to an image");
+  const arrayBuffer = await response.arrayBuffer();
+  return { bytes: new Uint8Array(arrayBuffer), mime: contentType };
+}
 
 function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mime: string } {
   const match = /^data:(image\/(?:webp|png|jpeg));base64,(.+)$/i.exec(dataUrl);
@@ -158,6 +268,67 @@ export function registerMediaRoutes(app: Hono<AppEnv>): void {
       url: `/media/${body.slug}.webp`,
       thumbnailUrl: `/media/${body.slug}/thumb.webp`,
     }, 201);
+  });
+
+  app.post("/api/admin/media/import", async (c) => {
+    const body = z
+      .object({
+        provider: z.enum(["unsplash", "pexels", "pixabay"]),
+        query: z.string().min(1).max(200),
+        limit: z.coerce.number().int().min(1).max(24).default(6),
+      })
+      .parse(await c.req.json());
+    const config = await getImageProviderConfig(c.env);
+    const providerConfig = config[body.provider];
+    if (!providerConfig?.enabled || !providerConfig.apiKey) {
+      throw new AppError(400, "provider_not_configured", `${body.provider} is not enabled or missing an API key in Settings → API keys.`);
+    }
+
+    const results = await providerSearch(body.provider, body.query, body.limit, providerConfig.apiKey);
+    const actorId = c.get("user")?.id ?? null;
+    const created: Array<{ id: string; slug: string; url: string; alt: string }> = [];
+    const errors: string[] = [];
+
+    for (const result of results) {
+      try {
+        const slug = imageSlug(result.provider, result.sourceId, result.alt);
+        const { bytes, mime } = await fetchImageBytes(result.url);
+        if (bytes.byteLength > MAX_MEDIA_BYTES) {
+          errors.push(`Skipped ${result.alt}: image exceeds the 20 MB limit`);
+          continue;
+        }
+        const stored = await storeImportedImage(c.env, {
+          slug,
+          bytes,
+          mime,
+          altText: result.alt.slice(0, 500),
+          aiDescription: `Imported from ${result.provider} · ${result.alt} · ${result.url}`,
+          filename: `${slug}.${mime.split("/")[1] ?? "jpg"}`,
+          uploadedBy: actorId,
+        });
+        created.push({ id: stored.id, slug: stored.slug, url: stored.url, alt: result.alt });
+      } catch (error) {
+        errors.push(`Failed to import "${result.alt}": ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    await logActivity(c.env, {
+      actorId,
+      actorEmail: c.get("user")?.email ?? "system",
+      action: "media.import",
+      entityType: "media",
+      entityId: body.provider,
+      detail: { provider: body.provider, query: body.query, imported: created.length, requested: results.length },
+      ip: requestIp(c),
+    });
+
+    return ok(c, {
+      provider: body.provider,
+      query: body.query,
+      imported: created.length,
+      items: created,
+      errors,
+    }, created.length ? 201 : 200);
   });
 
   app.patch("/api/admin/media/:id", async (c) => {

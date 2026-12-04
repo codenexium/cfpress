@@ -104,6 +104,29 @@ export const aiConfigSchema = z.object({
   systemPrompt: z.string().max(20_000).default(DEFAULT_AI_SYSTEM_PROMPT),
 });
 
+export const imageProviderSettingsSchema = z.object({
+  unsplash: z
+    .object({
+      enabled: z.boolean().default(false),
+      apiKey: z.string().max(500).default(""),
+    })
+    .default({ enabled: false, apiKey: "" }),
+  pexels: z
+    .object({
+      enabled: z.boolean().default(false),
+      apiKey: z.string().max(500).default(""),
+    })
+    .default({ enabled: false, apiKey: "" }),
+  pixabay: z
+    .object({
+      enabled: z.boolean().default(false),
+      apiKey: z.string().max(500).default(""),
+    })
+    .default({ enabled: false, apiKey: "" }),
+});
+
+export type ImageProviderSettings = z.infer<typeof imageProviderSettingsSchema>;
+
 export const updateConfigSchema = z.object({
   manifestBaseUrl: urlValue.default("https://codenexium.com"),
   autoMinor: z.boolean().default(false),

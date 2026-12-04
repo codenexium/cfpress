@@ -291,6 +291,17 @@ export interface SecuritySettingsView {
   canonicalHost: string;
 }
 
+export interface ImageProviderView {
+  enabled: boolean;
+  apiKey: string;
+}
+
+export interface ImageProvidersView {
+  unsplash: ImageProviderView;
+  pexels: ImageProviderView;
+  pixabay: ImageProviderView;
+}
+
 export interface SettingsData {
   site: { name: string; tagline: string; description: string; url: string };
   business: BusinessProfile;
@@ -300,6 +311,7 @@ export interface SettingsData {
   security: SecuritySettingsView;
   appearance: AppearanceData["appearance"];
   tokens: Record<string, string>;
+  imageProviders: ImageProvidersView;
   recoveryRemaining: number;
   recoveryMeta: RecoveryMetadataView;
   passkeys: PasskeyView[];

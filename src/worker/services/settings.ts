@@ -4,12 +4,14 @@ import {
   appearanceSchema,
   businessProfileSchema,
   emailConfigSchema,
+  imageProviderSettingsSchema,
   securitySettingsSchema,
   updateConfigSchema,
   type AiConfig,
   type Appearance,
   type BusinessProfile,
   type EmailConfig,
+  type ImageProviderSettings,
   type UpdateConfig,
 } from "../../shared/schemas";
 import { all, getSetting, getSettingString } from "../db/client";
@@ -37,6 +39,13 @@ export async function getEmailConfig(env: Env): Promise<EmailConfig> {
 export async function getAiConfig(env: Env): Promise<AiConfig> {
   const value = await getSetting<unknown>(env, "ai_config", {});
   return aiConfigSchema.parse(value);
+}
+
+export async function getImageProviderConfig(
+  env: Env,
+): Promise<ImageProviderSettings> {
+  const value = await getSetting<unknown>(env, "image_providers", {});
+  return imageProviderSettingsSchema.parse(value);
 }
 
 export async function getUpdateConfig(env: Env): Promise<UpdateConfig> {

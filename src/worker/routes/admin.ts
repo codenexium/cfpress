@@ -19,6 +19,7 @@ import {
   designTokenSchema,
   emailConfigSchema,
   galleryInputSchema,
+  imageProviderSettingsSchema,
   pageInputSchema,
   paginationSchema,
   securitySettingsSchema,
@@ -55,6 +56,7 @@ import {
   getAppearance,
   getBusinessProfile,
   getEmailConfig,
+  getImageProviderConfig,
   getSecuritySettings,
   getUpdateConfig,
   siteName,
@@ -946,7 +948,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   // Settings
   app.get("/api/admin/settings", async (c) => {
     const userId = c.get("user")?.id ?? "";
-    const [business, email, ai, update, security, appearance, tokens, recoveryRemaining, recoveryMeta, passkeys] = await Promise.all([
+    const [business, email, ai, update, security, appearance, tokens, imageProviders, recoveryRemaining, recoveryMeta, passkeys] = await Promise.all([
       getBusinessProfile(c.env),
       getEmailConfig(c.env),
       getAiConfig(c.env),
@@ -954,6 +956,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
       getSecuritySettings(c.env),
       getAppearance(c.env),
       designTokens(c.env),
+      getImageProviderConfig(c.env),
       remainingRecoveryCodes(c.env, userId),
       recoveryMetadata(c.env),
       all<{ id: string; name: string; created_at: number; last_used_at: number | null; registered_ip: string }>(
@@ -980,6 +983,11 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
       security,
       appearance,
       tokens,
+      imageProviders: {
+        unsplash: { enabled: imageProviders.unsplash.enabled, apiKey: imageProviders.unsplash.apiKey ? "••••••••" : "" },
+        pexels: { enabled: imageProviders.pexels.enabled, apiKey: imageProviders.pexels.apiKey ? "••••••••" : "" },
+        pixabay: { enabled: imageProviders.pixabay.enabled, apiKey: imageProviders.pixabay.apiKey ? "••••••••" : "" },
+      },
       recoveryRemaining,
       recoveryMeta,
       passkeys: passkeys.map((passkey) => ({
@@ -1076,6 +1084,24 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     await setSetting(c.env, "security", input);
     await setSetting(c.env, "canonical_host", input.canonicalHost);
     return ok(c, { security: input });
+  });
+
+  app.put("/api/admin/settings/image-providers", async (c) => {
+    const input = imageProviderSettingsSchema.parse(await c.req.json());
+    const existing = await getImageProviderConfig(c.env);
+    const merged = {
+      unsplash: { ...existing.unsplash, ...input.unsplash },
+      pexels: { ...existing.pexels, ...input.pexels },
+      pixabay: { ...existing.pixabay, ...input.pixabay },
+    };
+    await setSetting(c.env, "image_providers", merged);
+    return ok(c, {
+      imageProviders: {
+        unsplash: { ...merged.unsplash, apiKey: merged.unsplash.apiKey ? "••••••••" : "" },
+        pexels: { ...merged.pexels, apiKey: merged.pexels.apiKey ? "••••••••" : "" },
+        pixabay: { ...merged.pixabay, apiKey: merged.pixabay.apiKey ? "••••••••" : "" },
+      },
+    });
   });
 
   app.patch("/api/admin/settings", async (c) => {

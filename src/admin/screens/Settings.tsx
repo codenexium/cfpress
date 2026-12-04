@@ -16,6 +16,7 @@ import type {
   AiModelView,
   ApiKeyView,
   BackupItem,
+  ImageProvidersView,
   ReleaseManifestView,
   SettingsData,
   UpdateCheckView,
@@ -1171,6 +1172,33 @@ function ApiKeySettings() {
   const [scopes, setScopes] = useState<string[]>(["content:read"]);
   const [created, setCreated] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const imageData = useAsync(() => api<ImageProvidersView>("/api/admin/settings/image-providers"), []);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageForm, setImageForm] = useState<ImageProvidersView>({
+    unsplash: { enabled: false, apiKey: "" },
+    pexels: { enabled: false, apiKey: "" },
+    pixabay: { enabled: false, apiKey: "" },
+  });
+
+  useEffect(() => {
+    if (imageData.data) setImageForm(imageData.data);
+  }, [imageData.data]);
+
+  async function saveImageProviders() {
+    setImageBusy(true);
+    try {
+      await api("/api/admin/settings/image-providers", {
+        method: "PUT",
+        body: imageForm,
+      });
+      imageData.reload();
+      notify("Image provider settings saved", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setImageBusy(false);
+    }
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -1269,6 +1297,36 @@ function ApiKeySettings() {
           ))}
         </div>
       </Card>
+
+      {imageData.data ? (
+        <Card title="Image provider keys" description="Import photos from Unsplash, Pexels, and Pixabay into the media library and AI Builder." actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={imageData.reload}>Refresh</Button>}>
+          <div className="stack">
+            {Object.entries(imageForm).map(([provider, value]) => (
+              <Field key={provider} label={provider.charAt(0).toUpperCase() + provider.slice(1)} hint="API key from the provider dashboard">
+                <div className="row" style={{ gap: "0.5rem", alignItems: "center" }}>
+                  <Toggle
+                    checked={value.enabled}
+                    onChange={(checked) => setImageForm({ ...imageForm, [provider]: { ...value, enabled: checked } })}
+                    label={value.enabled ? "Enabled" : "Disabled"}
+                  />
+                  <TextInput
+                    value={value.apiKey}
+                    onChange={(event) => setImageForm({ ...imageForm, [provider]: { ...value, apiKey: event.target.value } })}
+                    placeholder="Provider API key"
+                    style={{ flex: 1 }}
+                  />
+                </div>
+              </Field>
+            ))}
+            <div className="form-actions">
+              <Button variant="primary" onClick={() => void saveImageProviders()} disabled={imageBusy}>
+                {imageBusy ? "Saving…" : "Save image providers"}
+              </Button>
+              <p className="small muted">Keys are used server-side to search and import images. They are masked in responses.</p>
+            </div>
+          </div>
+        </Card>
+      ) : null}
     </>
   );
 }

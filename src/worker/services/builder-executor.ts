@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import type { AiConfig, AiBuildOptionsInput } from "../../shared/schemas";
-import { AI_BUILD_LIMITS, RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
+import { AI_BUILD_LIMITS, MAX_MEDIA_BYTES, RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
 import { BUSINESS_FIELDS } from "../../shared/tag-catalog";
 import { all, first, getSetting, now, run, setSetting } from "../db/client";
 import { AppError } from "../lib/response";
@@ -9,6 +9,7 @@ import {
   getAiConfig,
   getAppearance,
   getBusinessProfile,
+  getImageProviderConfig,
   siteName,
   siteTagline,
 } from "./settings";
@@ -32,7 +33,7 @@ import {
   ensureCategory,
   ensureTag,
 } from "./content";
-import { storeGeneratedImage } from "./media-store";
+import { storeGeneratedImage, storeImportedImage } from "./media-store";
 import { installPlugin } from "./plugins";
 import { publishBlogPost, publishPage, rebuildFeeds } from "./publish";
 
@@ -187,6 +188,100 @@ function claimPath(raw: string, fallback: string, used: Set<string>, notes: stri
   used.add(candidate);
   if (candidate !== base) notes.push(`${label} path "${base}" changed to "${candidate}" to avoid a conflict.`);
   return candidate;
+}
+
+const IMAGE_PROVIDER_HOSTS: Record<string, (query: string, apiKey: string) => string> = {
+  unsplash: (query, _apiKey) =>
+    `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=1&orientation=landscape`,
+  pexels: (query, _apiKey) =>
+    `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&per_page=1`,
+  pixabay: (query, apiKey) =>
+    `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&q=${encodeURIComponent(query)}&per_page=1&image_type=photo`,
+};
+
+function providerAuthHeader(provider: string, apiKey: string): Record<string, string> {
+  if (provider === "unsplash") return { Authorization: `Client-ID ${apiKey}` };
+  if (provider === "pexels") return { Authorization: apiKey };
+  return {};
+}
+
+function extractProviderImage(provider: string, data: unknown): { url: string; alt: string } | null {
+  try {
+    if (provider === "unsplash") {
+      const photo = (data as { results?: unknown[] }).results?.[0] as Record<string, unknown> | undefined;
+      const urls = photo?.urls as Record<string, unknown> | undefined;
+      if (photo && typeof urls?.regular === "string") {
+        return { url: urls.regular as string, alt: typeof photo.alt_description === "string" ? (photo.alt_description as string) : "" };
+      }
+    } else if (provider === "pexels") {
+      const photo = (data as { photos?: unknown[] }).photos?.[0] as Record<string, unknown> | undefined;
+      const src = photo?.src as Record<string, unknown> | undefined;
+      const url =
+        typeof src?.large === "string"
+          ? (src.large as string)
+          : typeof src?.medium === "string"
+            ? (src.medium as string)
+            : "";
+      if (photo && url) return { url, alt: typeof photo.alt === "string" ? (photo.alt as string) : "" };
+    } else if (provider === "pixabay") {
+      const hit = (data as { hits?: unknown[] }).hits?.[0] as Record<string, unknown> | undefined;
+      const url =
+        typeof hit?.webformatURL === "string"
+          ? (hit.webformatURL as string)
+          : typeof hit?.largeImageURL === "string"
+            ? (hit.largeImageURL as string)
+            : "";
+      if (hit && url) return { url, alt: typeof hit.tags === "string" ? (hit.tags as string) : "" };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function importImageFromProvider(
+  env: Env,
+  query: string,
+  actorId: string | null,
+): Promise<{ id: string; slug: string; url: string; alt: string } | null> {
+  const config = await getImageProviderConfig(env);
+  const providers: Array<[string, { enabled: boolean; apiKey: string }]> = Object.entries(config).map(
+    ([key, value]) => [key, value as { enabled: boolean; apiKey: string }],
+  );
+  for (const [provider, { enabled, apiKey }] of providers) {
+    if (!enabled || !apiKey) continue;
+    try {
+      const url = IMAGE_PROVIDER_HOSTS[provider]?.(query, apiKey);
+      if (!url) continue;
+      const response = await fetch(url, { headers: providerAuthHeader(provider, apiKey) });
+      if (!response.ok) continue;
+      const data = (await response.json()) as unknown;
+      const image = extractProviderImage(provider, data);
+      if (!image) continue;
+      const { bytes, mime } = await (async () => {
+        const imageResponse = await fetch(image.url, { redirect: "follow" });
+        if (!imageResponse.ok) throw new Error(`HTTP ${imageResponse.status}`);
+        const arrayBuffer = await imageResponse.arrayBuffer();
+        const contentType = imageResponse.headers.get("content-type") ?? "image/jpeg";
+        return { bytes: new Uint8Array(arrayBuffer), mime: contentType };
+      })();
+      if (bytes.byteLength > MAX_MEDIA_BYTES) continue;
+      const slug = slugify(`${provider}-${image.alt || query}`) || `image-${Date.now()}`;
+      const stored = await storeImportedImage(env, {
+        slug,
+        bytes,
+        mime,
+        altText: image.alt.slice(0, 500) || query,
+        aiDescription: `Imported from ${provider} · ${image.alt || query}`,
+        filename: `${slug}.${mime.split("/")[1] ?? "jpg"}`,
+        uploadedBy: actorId ?? null,
+      });
+      return { id: stored.id, slug: stored.slug, url: stored.url, alt: image.alt || query };
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 /* ---------------------------- plan preparation --------------------------- */
@@ -719,17 +814,26 @@ async function executeStep(
     }
 
     case "media": {
-      const image = await generateImageDataUrl(env, imagePrompt(input), actorId);
-      const stored = await storeGeneratedImage(env, {
-        slug: text(input.slug),
-        dataUrl: image.dataUrl,
-        altText: text(input.alt),
-        filename: `${text(input.slug, "image")}.webp`,
-        uploadedBy: actorId,
-      });
+      const query = text(input.alt || input.prompt || input.slug, text(input.slug, "image"));
+      const imported = await importImageFromProvider(env, query, actorId);
+      let stored: { id: string; slug: string; url: string };
+      let source = "generated";
+      if (imported) {
+        stored = imported;
+        source = "imported";
+      } else {
+        const image = await generateImageDataUrl(env, imagePrompt(input), actorId);
+        stored = await storeGeneratedImage(env, {
+          slug: text(input.slug),
+          dataUrl: image.dataUrl,
+          altText: text(input.alt),
+          filename: `${text(input.slug, "image")}.webp`,
+          uploadedBy: actorId,
+        });
+      }
       return {
         output: {
-          message: `Generated "${stored.slug}".`,
+          message: `${source === "imported" ? "Imported" : "Generated"} "${stored.slug}".`,
           artifactType: "media",
           artifactId: stored.id,
           slug: stored.slug,

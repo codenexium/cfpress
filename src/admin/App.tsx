@@ -155,11 +155,11 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
     { label: "Gallery", path: "/admin/gallery", icon: "images" },
     { label: "Media", path: "/admin/media", icon: "folder" },
     { label: "Tags", path: "/admin/tags", icon: "tags" },
-    { label: "AI Builder", path: "/admin/ai", icon: "sparkles" },
+    { label: "AI Studio", path: "/admin/ai", icon: "sparkles" },
   ];
 
   const systemNav: NavItem[] = [
-    { label: "AI Studio", path: "/admin/ai-studio", icon: "bot" },
+    { label: "AI Builder", path: "/admin/ai-studio", icon: "bot" },
     { label: "Plugins", path: "/admin/plugins", icon: "puzzle" },
     { label: "Appearance", path: "/admin/appearance", icon: "palette" },
     { label: "Settings", path: "/admin/settings", icon: "settings" },
@@ -312,9 +312,9 @@ function RouteView({ segments, section }: { segments: string[]; section: string 
     case "settings":
       return second ? <SettingsScreen tab={second} /> : <SettingsScreen />;
     case "ai":
-      return <AiBuilderScreen id={second} />;
-    case "ai-studio":
       return <AiStudioScreen />;
+    case "ai-studio":
+      return <AiBuilderScreen id={second} />;
     default:
       return <DashboardScreen />;
   }

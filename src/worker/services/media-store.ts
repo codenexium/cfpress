@@ -38,18 +38,30 @@ export interface StoreImageInput {
   uploadedBy?: string | null;
 }
 
-export async function storeGeneratedImage(
+export interface StoreImageBytesInput {
+  slug: string;
+  bytes: Uint8Array;
+  mime: string;
+  altText: string;
+  aiDescription?: string;
+  filename?: string;
+  width?: number;
+  height?: number;
+  uploadedBy: string | null;
+}
+
+async function persistImageBytes(
   env: Env,
-  input: StoreImageInput,
+  input: StoreImageBytesInput,
 ): Promise<{ id: string; slug: string; url: string }> {
-  const decoded = decodeDataUrl(input.dataUrl);
-  const dimensions = pngDimensions(decoded.bytes);
   const slug = await uniqueMediaSlug(env, input.slug);
   const id = randomId("med");
   const kvKey = `${MEDIA_PREFIX}${id}`;
   const timestamp = now();
+  const width = input.width ?? 0;
+  const height = input.height ?? 0;
 
-  await env.KV.put(kvKey, decoded.bytes, { metadata: { slug, mime: decoded.mime } });
+  await env.KV.put(kvKey, input.bytes, { metadata: { slug, mime: input.mime } });
 
   try {
     await run(
@@ -61,10 +73,10 @@ export async function storeGeneratedImage(
       id,
       slug,
       input.filename ?? `${slug}.webp`,
-      decoded.mime,
-      dimensions.width,
-      dimensions.height,
-      decoded.bytes.byteLength,
+      input.mime,
+      width,
+      height,
+      input.bytes.byteLength,
       input.altText,
       input.aiDescription ?? "",
       kvKey,
@@ -81,4 +93,30 @@ export async function storeGeneratedImage(
   }
 
   return { id, slug, url: `/media/${slug}.webp` };
+}
+
+export async function storeGeneratedImage(
+  env: Env,
+  input: StoreImageInput,
+): Promise<{ id: string; slug: string; url: string }> {
+  const decoded = decodeDataUrl(input.dataUrl);
+  const dimensions = pngDimensions(decoded.bytes);
+  return persistImageBytes(env, {
+    slug: input.slug,
+    bytes: decoded.bytes,
+    mime: decoded.mime,
+    altText: input.altText,
+    aiDescription: input.aiDescription ?? "",
+    filename: input.filename ?? `${input.slug}.webp`,
+    width: dimensions.width,
+    height: dimensions.height,
+    uploadedBy: input.uploadedBy ?? null,
+  });
+}
+
+export async function storeImportedImage(
+  env: Env,
+  input: StoreImageBytesInput,
+): Promise<{ id: string; slug: string; url: string }> {
+  return persistImageBytes(env, input);
 }

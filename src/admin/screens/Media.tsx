@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from "react";
-import { Image as ImageIcon, Pencil, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
+import { Image as ImageIcon, Pencil, RefreshCw, Search, Sparkles, Trash2, Upload } from "lucide-react";
 import { api, errorMessage } from "../api";
 import type { AiGenerationResult, MediaView, Paged } from "../types";
 import { useAsync, useDebounced } from "../hooks";
@@ -15,6 +15,7 @@ import {
   Modal,
   PageHeader,
   Pagination,
+  Select,
   Spinner,
   TextArea,
   TextInput,
@@ -54,6 +55,9 @@ export function MediaScreen() {
   const [aiPrompt, setAiPrompt] = useState("");
   const [importUrl, setImportUrl] = useState("");
   const [importing, setImporting] = useState(false);
+  const [importProvider, setImportProvider] = useState<"unsplash" | "pexels" | "pixabay">("unsplash");
+  const [importQuery, setImportQuery] = useState("");
+  const [importLimit, setImportLimit] = useState(6);
 
   async function pickFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -152,6 +156,31 @@ export function MediaScreen() {
       });
       setImportUrl("");
       notify("Image imported from URL", "success");
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function importFromProvider() {
+    if (!importQuery.trim()) return;
+    setImporting(true);
+    try {
+      const result = await api<{
+        provider: string;
+        query: string;
+        imported: number;
+        items: Array<{ id: string; slug: string; url: string; alt: string }>;
+        errors: string[];
+      }>("/api/admin/media/import", {
+        method: "POST",
+        body: { provider: importProvider, query: importQuery.trim(), limit: importLimit },
+      });
+      notify(`Imported ${result.imported} image${result.imported === 1 ? "" : "s"} from ${importProvider}.`, "success");
+      for (const error of result.errors ?? []) notify(error, "warning");
+      setImportQuery("");
+      list.reload();
     } catch (cause) {
       notify(errorMessage(cause), "danger");
     } finally {
@@ -303,6 +332,43 @@ export function MediaScreen() {
         >
           {importing ? "Importing…" : "Import from URL"}
         </Button>
+      </Card>
+
+      <Card>
+        <Field label="Import from image provider" hint="Search Unsplash, Pexels, or Pixabay and import photos into your media library.">
+          <div className="row" style={{ gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <Select
+              value={importProvider}
+              onChange={(event: ChangeEvent<HTMLSelectElement>) =>
+                setImportProvider(event.target.value as "unsplash" | "pexels" | "pixabay")}
+            >
+              <option value="unsplash">Unsplash</option>
+              <option value="pexels">Pexels</option>
+              <option value="pixabay">Pixabay</option>
+            </Select>
+            <TextInput
+              value={importQuery}
+              onChange={(event) => setImportQuery(event.target.value)}
+              placeholder="e.g. mountains, bakery, office"
+              style={{ flex: 1 }}
+            />
+            <Select value={String(importLimit)} onChange={(event: ChangeEvent<HTMLSelectElement>) => setImportLimit(Number(event.target.value))}>
+              <option value="3">3 images</option>
+              <option value="6">6 images</option>
+              <option value="12">12 images</option>
+              <option value="24">24 images</option>
+            </Select>
+            <Button
+              variant="primary"
+              icon={<Search size={14} />}
+              onClick={() => void importFromProvider()}
+              disabled={importing || !importQuery.trim()}
+            >
+              {importing ? "Importing…" : "Import"}
+            </Button>
+          </div>
+          <p className="small muted">Requires the provider API key configured in Settings → API keys → Image provider keys.</p>
+        </Field>
       </Card>
 
       <Card>
