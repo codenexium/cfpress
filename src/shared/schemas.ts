@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AI_BUILD_LIMITS,
   API_SCOPES,
   AI_PROVIDERS,
   DEFAULT_AI_MODEL,
@@ -237,6 +238,25 @@ export const aiGenerateSchema = z.object({
   provider: z.enum(AI_PROVIDERS).optional(),
   model: z.string().max(200).optional(),
 });
+
+export const aiBuildOptionsSchema = z.object({
+  images: z.boolean().default(true),
+  blog: z.boolean().default(true),
+  gallery: z.boolean().default(true),
+  plugins: z.boolean().default(true),
+  applyDesign: z.boolean().default(true),
+  fillBusiness: z.boolean().default(true),
+  publish: z.boolean().default(false),
+  contentMode: z.enum(["add", "replace"]).default("add"),
+  maxPages: z.coerce.number().int().min(1).max(AI_BUILD_LIMITS.maxPages).default(AI_BUILD_LIMITS.maxPages),
+});
+
+export const aiBuildCreateSchema = z.object({
+  instruction: z.string().min(3).max(12_000),
+  options: aiBuildOptionsSchema.default(aiBuildOptionsSchema.parse({})),
+});
+
+export type AiBuildOptionsInput = z.infer<typeof aiBuildOptionsSchema>;
 
 export const designTokenSchema = z.object({
   tokenKey: z.string().min(1).max(80).regex(/^[a-z0-9-]+$/),

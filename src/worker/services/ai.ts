@@ -386,7 +386,7 @@ export async function siteContext(env: Env): Promise<SiteContext> {
   };
 }
 
-function compactContext(context: SiteContext): string {
+export function compactContext(context: SiteContext): string {
   return JSON.stringify(
     {
       site: context.site,
@@ -423,7 +423,7 @@ export function slugify(value: string): string {
     .slice(0, 120);
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
   const candidate = (fenced?.[1] ?? text).trim();
   try {
@@ -569,7 +569,7 @@ export interface GenerateResult {
   generationId: string;
 }
 
-function normalizePage(raw: unknown): PageDraft {
+export function normalizePage(raw: unknown): PageDraft {
   const source = pickRecord(raw, ["page", "data"]);
   const title = stringValue(source.title, "Untitled page").slice(0, 240);
   const slug = slugify(stringValue(source.slug) || title) || "untitled-page";
@@ -590,7 +590,7 @@ function normalizePage(raw: unknown): PageDraft {
   };
 }
 
-function normalizeComponent(raw: unknown): ComponentDraft {
+export function normalizeComponent(raw: unknown): ComponentDraft {
   const source = pickRecord(raw, ["component", "data"]);
   const name = stringValue(source.name, "Untitled component").slice(0, 160);
   const slug = slugify(stringValue(source.slug) || name) || "untitled-component";
@@ -608,7 +608,7 @@ function normalizeComponent(raw: unknown): ComponentDraft {
   };
 }
 
-function normalizeBlog(raw: unknown): BlogDraft {
+export function normalizeBlog(raw: unknown): BlogDraft {
   const source = pickRecord(raw, ["content", "post", "data"]);
   const title = stringValue(source.title, "Untitled article").slice(0, 240);
   const slug = slugify(stringValue(source.slug) || title) || "untitled-article";
@@ -660,7 +660,7 @@ function missingBlogPostTags(html: string, validSlugs: Set<string>): string[] {
   return missing;
 }
 
-function normalizePlugin(raw: unknown, prompt: string): PluginManifest {
+export function normalizePlugin(raw: unknown, prompt: string): PluginManifest {
   const source = pickRecord(raw, ["plugin", "manifest", "data"]);
   const slug = slugify(stringValue(source.slug) || stringValue(source.name) || prompt) || "generated-plugin";
   const candidate = {
@@ -757,6 +757,24 @@ async function generateImage(env: Env, input: GenerateInput): Promise<GenerateRe
     tokensOut: 0,
     generationId,
   };
+}
+
+/** Generate one image with Workers AI and return a data URL payload. */
+export async function generateImageDataUrl(
+  env: Env,
+  prompt: string,
+  createdBy: string | null = null,
+): Promise<ImageArtifact> {
+  const result = await generateImage(env, {
+    kind: "image",
+    prompt,
+    context: {},
+    createdBy,
+  });
+  if (result.artifact.kind !== "image") {
+    throw new AppError(502, "ai_invalid_image", "The image generator returned an unexpected payload");
+  }
+  return result.artifact.value;
 }
 
 export async function generateArtifact(env: Env, input: GenerateInput): Promise<GenerateResult> {

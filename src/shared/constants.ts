@@ -140,6 +140,57 @@ export const MAX_PLUGIN_BYTES = 512 * 1024;
 export const MAX_REVISIONS = 20;
 export const MAX_MCP_BODY_BYTES = 1024 * 1024;
 
+/** Safety caps for a single AI Builder run. */
+export const AI_BUILD_LIMITS = {
+  maxPages: 12,
+  maxComponents: 16,
+  maxMedia: 12,
+  maxGalleries: 4,
+  maxPosts: 8,
+  maxPlugins: 2,
+  maxSteps: 90,
+} as const;
+
+/** One-click starters shown on the AI Builder landing view. */
+export const AI_BUILD_TEMPLATES = [
+  {
+    key: "portfolio",
+    label: "Portfolio",
+    instruction:
+      "Build a polished portfolio for an independent product designer. Include a striking home page, selected work gallery, about page, services, and a contact page.",
+  },
+  {
+    key: "saas",
+    label: "SaaS",
+    instruction:
+      "Build a modern marketing site for a B2B SaaS product. Include home with feature sections, pricing, about, blog with three launch articles, and a contact page.",
+  },
+  {
+    key: "local",
+    label: "Local business",
+    instruction:
+      "Build a warm, trustworthy website for a local family restaurant. Include home, menu, gallery, about, and contact with opening hours.",
+  },
+  {
+    key: "agency",
+    label: "Agency",
+    instruction:
+      "Build a bold creative agency website with home, work gallery, services, team, and contact pages, plus a short journal with two articles.",
+  },
+  {
+    key: "blog",
+    label: "Publication",
+    instruction:
+      "Build an editorial website for an independent publication. Include home with a featured story, a blog with four articles, an about page, and a contact page.",
+  },
+  {
+    key: "nonprofit",
+    label: "Nonprofit",
+    instruction:
+      "Build an approachable nonprofit website with home, mission, programs, gallery, and donate/contact pages.",
+  },
+] as const;
+
 export const DEFAULT_DESIGN_TOKENS = {
   primary: "#4F46E5",
   "primary-dark": "#4338CA",

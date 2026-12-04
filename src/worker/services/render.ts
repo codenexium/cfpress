@@ -43,6 +43,7 @@ interface RenderState {
   env: Env;
   origin: string;
   strict: boolean;
+  preview: boolean;
   components: Map<string, ComponentRow>;
   plugins: PluginManifestView[];
   css: string[];
@@ -136,14 +137,14 @@ async function renderMedia(env: Env, slug: string): Promise<string> {
   return `<img src="/media/${encodeURIComponent(media.slug)}.webp" alt="${escapeAttribute(media.alt_text)}" width="${media.width}" height="${media.height}" loading="lazy" decoding="async">`;
 }
 
-async function renderBlogListEmbed(env: Env, origin: string): Promise<string> {
-  const state = await stateFor(env, origin, false);
+async function renderBlogListEmbed(env: Env, origin: string, preview = false): Promise<string> {
+  const state = await stateFor(env, origin, false, preview);
   const posts = await all<BlogPostRow & { cover_slug: string | null }>(
     env.DB,
     `SELECT p.*, m.slug AS cover_slug
      FROM blog_posts p
      LEFT JOIN media m ON m.id = p.cover_media_id
-     WHERE p.status = 'published'
+     WHERE ${preview ? "1 = 1" : "p.status = 'published'"}
      ORDER BY p.published_at DESC, p.created_at DESC
      LIMIT 6`,
   );
@@ -159,8 +160,8 @@ async function renderBlogListEmbed(env: Env, origin: string): Promise<string> {
   return `<div class="cf-blog-list" style="display:grid;gap:1rem"><h2 style="font-size:clamp(1.5rem,4vw,2rem);margin-bottom:1rem">Latest articles</h2><div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">${cards || "<p>No published posts yet.</p>"}</div></div>`;
 }
 
-async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origin: string }): Promise<string> {
-  const state = await stateFor(env, options.origin, false);
+async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origin: string; preview?: boolean }): Promise<string> {
+  const state = await stateFor(env, options.origin, false, options.preview ?? false);
   const appearance = await getAppearance(env);
   const siteUrlValue = await siteUrl(env);
   const category = post.category_id
@@ -236,12 +237,16 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         output += await renderMedia(state.env, tag.key);
         break;
       case "blog-list":
-        output += await renderBlogListEmbed(state.env, state.origin);
+        output += await renderBlogListEmbed(state.env, state.origin, state.preview);
         break;
       case "blog-post": {
-        const post = await first<BlogPostRow>(state.env.DB, "SELECT * FROM blog_posts WHERE slug = ? AND status = 'published'", tag.key);
+        const post = await first<BlogPostRow>(
+          state.env.DB,
+          `SELECT * FROM blog_posts WHERE slug = ?${state.preview ? "" : " AND status = 'published'"}`,
+          tag.key,
+        );
         if (post) {
-          output += await renderBlogPostEmbed(state.env, post, { origin: state.origin });
+          output += await renderBlogPostEmbed(state.env, post, { origin: state.origin, preview: state.preview });
         } else if (state.strict) {
           throw new RenderError(`Missing blog post: ${tag.key}`);
         } else {
@@ -270,11 +275,12 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
   return output;
 }
 
-async function stateFor(env: Env, origin: string, strict: boolean): Promise<RenderState> {
+async function stateFor(env: Env, origin: string, strict: boolean, preview = false): Promise<RenderState> {
   return {
     env,
     origin,
     strict,
+    preview,
     components: await loadComponents(env),
     plugins: await loadPluginViews(env),
     css: [],
@@ -479,7 +485,7 @@ export async function renderPageDocument(
   >,
   options: { origin: string; preview?: boolean; strict?: boolean },
 ): Promise<RenderedPageResult> {
-  const state = await stateFor(env, options.origin, options.strict ?? false);
+  const state = await stateFor(env, options.origin, options.strict ?? false, options.preview ?? false);
   const appearance = await getAppearance(env);
   const name = await siteName(env);
   const tagline = await siteTagline(env);
@@ -610,7 +616,7 @@ export async function renderBlogPost(
   post: BlogPostRow,
   options: { origin: string; preview?: boolean },
 ): Promise<string> {
-  const state = await stateFor(env, options.origin, false);
+  const state = await stateFor(env, options.origin, false, options.preview ?? false);
   const appearance = await getAppearance(env);
   const name = await siteName(env);
   const siteUrlValue = await siteUrl(env);

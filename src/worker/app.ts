@@ -21,6 +21,7 @@ import { registerPluginRoutes } from "./routes/plugins";
 import { registerBackupRoutes } from "./routes/backup";
 import { registerUpdateRoutes } from "./routes/update";
 import { registerAiRoutes } from "./routes/ai";
+import { registerAiBuilderRoutes } from "./routes/ai-builder";
 import { registerTagRoutes } from "./routes/tags";
 
 export function createApp() {
@@ -61,6 +62,7 @@ export function createApp() {
   registerBackupRoutes(app);
   registerUpdateRoutes(app);
   registerAiRoutes(app);
+  registerAiBuilderRoutes(app);
   registerTagRoutes(app);
   registerMediaRoutes(app);
 

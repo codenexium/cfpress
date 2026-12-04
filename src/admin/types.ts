@@ -415,3 +415,99 @@ export interface RevisionView {
   revisionNumber: number;
   createdAt: string;
 }
+
+export interface AiBuildOptions {
+  images: boolean;
+  blog: boolean;
+  gallery: boolean;
+  plugins: boolean;
+  applyDesign: boolean;
+  fillBusiness: boolean;
+  publish: boolean;
+  contentMode: "add" | "replace";
+  maxPages: number;
+}
+
+export interface AiBuildPlanView {
+  summary: string;
+  site: {
+    name: string;
+    tagline: string;
+    description: string;
+    business: Record<string, string>;
+    design: Record<string, string>;
+  };
+  pages: Array<{ slug: string; path: string; title: string; isHome: boolean }>;
+  components: Array<{ slug: string; name: string; type: string }>;
+  galleries: Array<{ slug: string; name: string }>;
+  posts: Array<{ slug: string; title: string; path: string }>;
+  plugins: Array<{ slug: string; name: string }>;
+  notes: string[];
+  counts: {
+    pages: number;
+    components: number;
+    images: number;
+    galleries: number;
+    posts: number;
+    plugins: number;
+  };
+}
+
+export interface AiBuildSession {
+  id: string;
+  title: string;
+  instruction: string;
+  status: string;
+  provider: string;
+  model: string;
+  summary: string;
+  options: AiBuildOptions;
+  plan: AiBuildPlanView;
+  progress: { total: number; complete: number; skipped: number; failed: number };
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AiBuildStep {
+  id: string;
+  sequence: number;
+  kind: string;
+  label: string;
+  status: string;
+  input: Record<string, unknown>;
+  output: {
+    message?: string;
+    notes?: string[];
+    skipped?: boolean;
+    artifactType?: string;
+    artifactId?: string;
+    slug?: string;
+    title?: string;
+    path?: string;
+    type?: string;
+    shortcodes?: string[];
+  };
+  artifactType: string;
+  artifactId: string;
+  error: string;
+  tokensIn: number;
+  tokensOut: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface AiBuildMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  createdAt: string | null;
+}
+
+export interface AiBuildDetail {
+  session: AiBuildSession;
+  steps: AiBuildStep[];
+  messages: AiBuildMessage[];
+  nextStepId?: string | null;
+  done?: boolean;
+  error?: string;
+}

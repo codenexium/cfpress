@@ -24,11 +24,12 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
   const path = new URL(c.req.url).pathname;
   const isAdmin = path === "/admin" || path.startsWith("/admin/");
   const isApi = path.startsWith("/api/");
+  const isPreview = path.startsWith("/api/preview/");
   const scriptPolicy = isAdmin ? "'self'" : "'self' 'unsafe-inline'";
 
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", isAdmin ? "no-referrer" : "strict-origin-when-cross-origin");
-  c.header("X-Frame-Options", "DENY");
+  c.header("X-Frame-Options", isPreview ? "SAMEORIGIN" : "DENY");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   c.header("Cross-Origin-Opener-Policy", "same-origin");
   c.header(
@@ -40,11 +41,11 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
       "img-src 'self' data: blob: https:",
       "font-src 'self' data: https://fonts.gstatic.com",
       "connect-src 'self' https:",
-      "frame-src https:",
+      "frame-src 'self' https:",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'none'",
+      `frame-ancestors ${isPreview ? "'self'" : "'none'"}`,
     ].join("; "),
   );
   if (new URL(c.req.url).protocol === "https:") {

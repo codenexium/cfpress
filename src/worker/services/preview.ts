@@ -17,10 +17,11 @@ export async function createPagePreview(
   env: Env,
   pageId: string,
   requestOrigin: string,
+  options: { sameOrigin?: boolean } = {},
 ): Promise<string> {
   const page = await first<PageRow>(env.DB, "SELECT * FROM pages WHERE id = ?", pageId);
   if (!page) throw new Error("Page not found");
-  const origin = await previewOrigin(env, requestOrigin);
+  const origin = options.sameOrigin ? requestOrigin : await previewOrigin(env, requestOrigin);
   const rendered = await renderPageDocument(env, page, { origin, preview: true });
   const token = randomToken(24);
   const expiresAt = Date.now() + 10 * 60 * 1000;
@@ -33,10 +34,11 @@ export async function createPostPreview(
   env: Env,
   postId: string,
   requestOrigin: string,
+  options: { sameOrigin?: boolean } = {},
 ): Promise<string> {
   const post = await first<BlogPostRow>(env.DB, "SELECT * FROM blog_posts WHERE id = ?", postId);
   if (!post) throw new Error("Blog post not found");
-  const origin = await previewOrigin(env, requestOrigin);
+  const origin = options.sameOrigin ? requestOrigin : await previewOrigin(env, requestOrigin);
   const html = await renderBlogPost(env, post, { origin, preview: true });
   const token = randomToken(24);
   const expiresAt = Date.now() + 10 * 60 * 1000;
