@@ -31,6 +31,21 @@ describe("tags grammar", () => {
     expect(tags[1]).toEqual(expect.objectContaining({ kind: "business", key: "tagline" }));
   });
 
+  it("parses the keyless blog-list tag", () => {
+    const tags = parseTags("{{blog-list}}");
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toEqual(expect.objectContaining({ kind: "blog-list", key: "" }));
+  });
+
+  it("parses blog-post tags with a slug", () => {
+    const tags = parseTags("{{blog-post:my-first-post}}");
+    expect(tags[0]).toEqual(expect.objectContaining({ kind: "blog-post", key: "my-first-post" }));
+  });
+
+  it("still requires a key for blog-post", () => {
+    expect(() => parseTags("{{blog-post:}}")).toThrow(TagSyntaxError);
+  });
+
   it("throws on unclosed tag", () => {
     expect(() => parseTags("{{component:hero")).toThrow(TagSyntaxError);
   });
@@ -56,5 +71,7 @@ describe("tags grammar", () => {
   it("formats tags consistently", () => {
     expect(formatTag("component", "header")).toBe("{{component:header}}");
     expect(formatTag("gallery", "portfolio")).toBe("{{gallery:portfolio}}");
+    expect(formatTag("blog-list", "")).toBe("{{blog-list}}");
+    expect(formatTag("blog-post", "my-post")).toBe("{{blog-post:my-post}}");
   });
 });

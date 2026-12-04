@@ -14,6 +14,7 @@ import {
   Puzzle,
   Settings as SettingsIcon,
   Sparkles,
+  Tags,
   X,
 } from "lucide-react";
 import { api, errorMessage, setCsrfToken } from "./api";
@@ -31,6 +32,7 @@ import { PluginsScreen } from "./screens/Plugins";
 import { AppearanceScreen } from "./screens/Appearance";
 import { SettingsScreen } from "./screens/Settings";
 import { AiStudioScreen } from "./screens/AiStudio";
+import { TagsScreen } from "./screens/Tags";
 import { PluginAdminScreen } from "./screens/PluginAdmin";
 
 const ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
@@ -46,6 +48,7 @@ const ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
   settings: SettingsIcon,
   bot: Bot,
   sparkles: Sparkles,
+  tags: Tags,
 };
 
 function iconFor(name: string) {
@@ -150,6 +153,7 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
     { label: "Blogs", path: "/admin/blogs", icon: "newspaper" },
     { label: "Gallery", path: "/admin/gallery", icon: "images" },
     { label: "Media", path: "/admin/media", icon: "folder" },
+    { label: "Tags", path: "/admin/tags", icon: "tags" },
     { label: "AI Studio", path: "/admin/ai", icon: "sparkles" },
   ];
 
@@ -297,6 +301,8 @@ function RouteView({ segments, section }: { segments: string[]; section: string 
       return second ? <GalleryScreen id={second} /> : <GalleryScreen />;
     case "media":
       return <MediaScreen />;
+    case "tags":
+      return <TagsScreen />;
     case "plugins":
       return second ? <PluginAdminScreen slug={second} /> : <PluginsScreen />;
     case "appearance":

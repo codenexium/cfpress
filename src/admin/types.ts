@@ -385,6 +385,28 @@ export interface AiGenerationResult {
   created: Record<string, unknown> | null;
 }
 
+export interface TagDefinition {
+  kind: string;
+  syntax: string;
+  description: string;
+  example: string;
+  contexts: string[];
+}
+
+export interface TagInventory {
+  components: Array<{ slug: string; name: string }>;
+  galleries: Array<{ slug: string; name: string }>;
+  media: Array<{ slug: string; filename: string }>;
+  posts: Array<{ slug: string; title: string }>;
+  plugins: Array<{ slug: string; name: string; shortcodes: Array<{ name: string; description: string }> }>;
+  businessFields: string[];
+}
+
+export interface TagsResponse {
+  definitions: TagDefinition[];
+  inventory: TagInventory;
+}
+
 export interface RevisionView {
   id: string;
   title: string;

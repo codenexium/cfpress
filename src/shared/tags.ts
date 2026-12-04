@@ -38,6 +38,11 @@ function parseBody(body: string, raw: string): { kind: TagKind; key: string } {
     throw new TagSyntaxError(`Unknown tag type in ${raw}`, raw);
   }
 
+  // {{blog-list}} is intentionally keyless: it embeds the most recent posts.
+  if (kind === "blog-list" && !key) {
+    return { kind: "blog-list", key: "" };
+  }
+
   if (!key || !SAFE_KEY.test(key)) {
     throw new TagSyntaxError(`Invalid tag key in ${raw}`, raw);
   }
@@ -87,6 +92,7 @@ export function collectTagDependencies(source: string): TagDependencies {
   };
 
   for (const tag of parseTags(source)) {
+    if (!tag.key) continue;
     const list = dependencies[tag.kind];
     if (!list.includes(tag.key)) list.push(tag.key);
   }
@@ -95,5 +101,5 @@ export function collectTagDependencies(source: string): TagDependencies {
 }
 
 export function formatTag(kind: TagKind, key: string): string {
-  return `{{${kind}:${key}}}`;
+  return kind === "blog-list" && !key ? "{{blog-list}}" : `{{${kind}:${key}}}`;
 }

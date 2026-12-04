@@ -21,6 +21,7 @@ import { registerPluginRoutes } from "./routes/plugins";
 import { registerBackupRoutes } from "./routes/backup";
 import { registerUpdateRoutes } from "./routes/update";
 import { registerAiRoutes } from "./routes/ai";
+import { registerTagRoutes } from "./routes/tags";
 
 export function createApp() {
   const app = new Hono<AppEnv>();
@@ -60,6 +61,7 @@ export function createApp() {
   registerBackupRoutes(app);
   registerUpdateRoutes(app);
   registerAiRoutes(app);
+  registerTagRoutes(app);
   registerMediaRoutes(app);
 
   registerPublicRoutes(app);
