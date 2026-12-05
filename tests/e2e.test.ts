@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { env, SELF } from "cloudflare:test";
 import { ensureMigrations } from "../src/worker/db/migrations";
+import { sha256Hex } from "../src/worker/lib/crypto";
 
 let sessionCookie: string;
 let csrfToken: string;
@@ -222,6 +223,115 @@ describe("CFPress E2E integration", () => {
     expect(Array.isArray(data.data.passkeys)).toBe(true);
     expect(data.data.passkeys).toEqual([]);
     expect(data.data.recoveryRemaining).toBe(0);
+  });
+
+  it("Settings payload includes account email state", async () => {
+    const res = await SELF.fetch("http://localhost/api/admin/settings", {
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.ok).toBe(true);
+    expect(data.data.account.email).toBe("owner@example.com");
+    expect(data.data.account.emailVerifiedAt).toBeNull();
+    expect(data.data.account.recoveryEmail).toBe("");
+    expect(data.data.account.recoveryEmailVerifiedAt).toBeNull();
+    expect(typeof data.data.account.emailReady).toBe("boolean");
+  });
+
+  it("Account email change is blocked when email delivery is not configured", async () => {
+    const res = await SELF.fetch("http://localhost/api/admin/account/email/request", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ type: "recovery", action: "change", email: "backup@example.com" }),
+    });
+    expect(res.status).toBe(409);
+    const data = await res.json();
+    expect(data.ok).toBe(false);
+    expect(data.error.code).toBe("email_unavailable");
+  });
+
+  it("Account email change rejects the current address", async () => {
+    const res = await SELF.fetch("http://localhost/api/admin/account/email/request", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ type: "primary", action: "change", email: "owner@example.com" }),
+    });
+    expect(res.status).toBe(400);
+    const data = await res.json();
+    expect(data.error.code).toBe("email_unchanged");
+  });
+
+  it("Account email confirmation requires both previous and new codes", async () => {
+    const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?")
+      .bind("owner@example.com")
+      .first<{ id: string }>();
+    expect(user?.id).toBeTruthy();
+    const previousCode = "111111";
+    const newCode = "222222";
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO email_change_requests
+        (id, user_id, email_type, action, previous_email, new_email,
+         previous_code_hash, new_code_hash, attempts, expires_at, created_at)
+       VALUES (?, ?, 'recovery', 'change', '', ?, ?, ?, 0, ?, ?)`,
+    )
+      .bind(
+        "emc_test_recovery",
+        user!.id,
+        "backup@example.com",
+        await sha256Hex(previousCode),
+        await sha256Hex(newCode),
+        now + 10 * 60 * 1000,
+        now,
+      )
+      .run();
+
+    const missingPrevious = await SELF.fetch("http://localhost/api/admin/account/email/confirm", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ requestId: "emc_test_recovery", code: newCode }),
+    });
+    expect(missingPrevious.status).toBe(400);
+    expect(((await missingPrevious.json()) as { error: { code: string } }).error.code).toBe("invalid_code");
+
+    const wrongCode = await SELF.fetch("http://localhost/api/admin/account/email/confirm", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        requestId: "emc_test_recovery",
+        code: "999999",
+        previousCode,
+      }),
+    });
+    expect(wrongCode.status).toBe(400);
+
+    const confirmed = await SELF.fetch("http://localhost/api/admin/account/email/confirm", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        requestId: "emc_test_recovery",
+        code: newCode,
+        previousCode,
+      }),
+    });
+    expect(confirmed.status).toBe(200);
+    const data = await confirmed.json();
+    expect(data.ok).toBe(true);
+    expect(data.data.account.recoveryEmail).toBe("backup@example.com");
+    expect(data.data.account.recoveryEmailVerifiedAt).not.toBeNull();
+
+    const reused = await SELF.fetch("http://localhost/api/admin/account/email/confirm", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        requestId: "emc_test_recovery",
+        code: newCode,
+        previousCode,
+      }),
+    });
+    expect(reused.status).toBe(400);
+    expect(((await reused.json()) as { error: { code: string } }).error.code).toBe("invalid_request");
   });
 
   it("AI model list returns Workers AI models", async () => {

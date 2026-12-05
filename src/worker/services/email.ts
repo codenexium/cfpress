@@ -345,6 +345,43 @@ export async function sendOtp(env: Env, to: string, code: string): Promise<Email
   });
 }
 
+export async function sendEmailChangeCode(
+  env: Env,
+  to: string,
+  input: {
+    emailType: "primary" | "recovery";
+    side: "previous" | "new";
+    previousEmail: string;
+    newEmail: string;
+    code: string;
+    expiresMinutes?: number;
+  },
+): Promise<EmailResult> {
+  const site = await siteName(env);
+  const minutes = input.expiresMinutes ?? 10;
+  const label = input.emailType === "primary" ? "sign-in email" : "recovery email";
+  const title = input.side === "previous" ? "Approve this email change" : "Confirm your new email";
+  const action =
+    input.side === "previous"
+      ? input.previousEmail
+        ? `A request was made to change the ${label} on your ${site} account from <strong>${input.previousEmail}</strong> to <strong>${input.newEmail}</strong>.`
+        : `A request was made to add <strong>${input.newEmail}</strong> as the ${label} on your ${site} account.`
+      : `Use this code to confirm <strong>${input.newEmail}</strong> as the new ${label} on your ${site} account.`;
+  return sendEmail(env, {
+    to,
+    kind: "email-change",
+    subject: `${input.code} is your ${site} email confirmation code`,
+    html: layout(
+      `<h1 style="font-size:22px;margin:0 0 12px">${title}</h1>
+       <p style="color:#334155;line-height:1.6">${action}</p>
+       <div style="font-size:34px;letter-spacing:8px;font-weight:700;color:#0f172a;margin:24px 0">${input.code}</div>
+       <p style="color:#334155">The code expires in ${minutes} minutes and can be used once.</p>
+       <p style="font-size:13px;color:#64748b">If you did not request this change, do not share this code. Review your active sessions and recovery settings immediately.</p>`,
+      site,
+    ),
+  });
+}
+
 export async function sendTestEmail(env: Env, to: string): Promise<EmailResult> {
   const site = await siteName(env);
   return sendEmail(env, {

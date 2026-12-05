@@ -140,6 +140,24 @@ export const securitySettingsSchema = z.object({
   canonicalHost: z.string().max(255).default(""),
 });
 
+const accountEmail = z.string().trim().max(320).email().transform((value) => value.toLowerCase());
+
+export const emailChangeRequestSchema = z.object({
+  type: z.enum(["primary", "recovery"]),
+  action: z.enum(["change", "verify"]).default("change"),
+  email: accountEmail.optional(),
+});
+
+export const emailChangeConfirmSchema = z.object({
+  requestId: z.string().min(1).max(80),
+  code: z.string().regex(/^\d{6}$/),
+  previousCode: z.string().regex(/^\d{6}$/).optional(),
+});
+
+export const emailChangeCancelSchema = z.object({
+  requestId: z.string().min(1).max(80),
+});
+
 export const pageInputSchema = z.object({
   title: z.string().min(1).max(240),
   slug,

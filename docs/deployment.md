@@ -29,7 +29,7 @@ wrangler secret put SETUP_TOKEN
 
 1. In Cloudflare dashboard, add your domain to the Worker's **Routes** (e.g., `example.com/*`).
 2. Add a CNAME record in DNS pointing your domain to the Worker.
-3. In CFPress Admin → Settings → Security, set the **Canonical Host** to your domain.
+3. In CFPress Admin → Settings → Account & Security, set the **Canonical Host** to your domain.
 4. The Worker will 301-redirect all other hosts to the canonical host.
 
 ## Cache Rules for `/media/*`

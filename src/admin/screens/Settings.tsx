@@ -13,6 +13,7 @@ import {
 import { api, downloadUrl, errorMessage } from "../api";
 import { AI_PROVIDERS, AI_PROVIDER_PRESETS, EMAIL_PROVIDERS, type AiProvider, type EmailProvider } from "../../shared/constants";
 import type {
+  AccountView,
   AiModelView,
   ApiKeyView,
   BackupItem,
@@ -32,6 +33,7 @@ import {
   ErrorState,
   Field,
   IconButton,
+  Modal,
   PageHeader,
   Select,
   Spinner,
@@ -50,7 +52,7 @@ type SettingsTab = "site" | "business" | "security" | "email" | "ai" | "backup" 
 const TABS: Array<{ value: SettingsTab; label: string }> = [
   { value: "site", label: "Site" },
   { value: "business", label: "Business profile" },
-  { value: "security", label: "Security" },
+  { value: "security", label: "Account & Security" },
   { value: "email", label: "Email" },
   { value: "ai", label: "AI" },
   { value: "backup", label: "Backup & restore" },
@@ -58,7 +60,7 @@ const TABS: Array<{ value: SettingsTab; label: string }> = [
   { value: "keys", label: "API keys" },
 ];
 
-export function SettingsScreen({ tab }: { tab?: string }) {
+export function SettingsScreen({ tab, onSessionChange }: { tab?: string; onSessionChange?: () => void }) {
   const [active, setActive] = useState<SettingsTab>(
     (TABS.find((entry) => entry.value === tab)?.value ?? "site") as SettingsTab,
   );
@@ -66,7 +68,7 @@ export function SettingsScreen({ tab }: { tab?: string }) {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Site, business context, security, email, AI, backups, updates, and API keys." />
+      <PageHeader title="Settings" subtitle="Site, business context, account and security, email, AI, backups, updates, and API keys." />
       <Tabs value={active} onChange={setActive} tabs={TABS} />
 
       {settings.loading && !settings.data ? <Spinner label="Loading settings" /> : null}
@@ -76,7 +78,13 @@ export function SettingsScreen({ tab }: { tab?: string }) {
         <>
           {active === "site" ? <SiteSettings data={settings.data} onSaved={settings.reload} /> : null}
           {active === "business" ? <BusinessSettings data={settings.data} onSaved={settings.reload} /> : null}
-          {active === "security" ? <SecuritySettings data={settings.data} onSaved={settings.reload} /> : null}
+          {active === "security" ? (
+            <SecuritySettings
+              data={settings.data}
+              onSaved={settings.reload}
+              onSessionChange={onSessionChange}
+            />
+          ) : null}
           {active === "email" ? <EmailSettings data={settings.data} onSaved={settings.reload} /> : null}
           {active === "ai" ? <AiSettings data={settings.data} onSaved={settings.reload} /> : null}
           {active === "backup" ? <BackupSettings /> : null}
@@ -240,7 +248,15 @@ function BusinessSettings({ data, onSaved }: { data: SettingsData; onSaved: () =
 
 /* -------------------------------- security -------------------------------- */
 
-function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () => void }) {
+function SecuritySettings({
+  data,
+  onSaved,
+  onSessionChange,
+}: {
+  data: SettingsData;
+  onSaved: () => void;
+  onSessionChange?: (() => void) | undefined;
+}) {
   const { notify } = useToast();
   const [form, setForm] = useState(data.security);
   const [saving, setSaving] = useState(false);
@@ -248,6 +264,7 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
   const [codes, setCodes] = useState<string[] | null>(null);
   const [passkeyName, setPasskeyName] = useState("Primary passkey");
   const [busy, setBusy] = useState<string | null>(null);
+  const [emailRequest, setEmailRequest] = useState<EmailRequestState | null>(null);
 
   useEffect(() => setForm(data.security), [data.security]);
 
@@ -328,6 +345,10 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
 
   return (
     <>
+      {data.account ? (
+        <AccountCard account={data.account} onStart={(type, action) => setEmailRequest({ type, action })} />
+      ) : null}
+
       <Card title="Sessions & host">
         <div className="form-grid">
           <Field label="Session lifetime (days)">
@@ -422,7 +443,365 @@ function SecuritySettings({ data, onSaved }: { data: SettingsData; onSaved: () =
           ))}
         </div>
       </Card>
+
+      <AccountEmailDialog
+        request={emailRequest}
+        account={data.account}
+        onClose={() => setEmailRequest(null)}
+        onSaved={onSaved}
+        onSessionChange={onSessionChange}
+      />
     </>
+  );
+}
+
+/* ----------------------------- account email ----------------------------- */
+
+type EmailRequestState = {
+  type: "primary" | "recovery";
+  action: "change" | "verify";
+};
+
+type EmailChangeRequestResult = {
+  requestId: string;
+  expiresAt: number;
+  sent: Array<{ side: "previous" | "new"; address: string }>;
+  devCodes?: { previous?: string; new: string };
+};
+
+function AccountCard({
+  account,
+  onStart,
+}: {
+  account: AccountView;
+  onStart: (type: "primary" | "recovery", action: "change" | "verify") => void;
+}) {
+  return (
+    <Card
+      title="Account"
+      description="Your sign-in address and a backup address for security notices. Neither can be changed without confirming both the old and the new address."
+    >
+      {!account.emailReady && !account.devCodeFallback ? (
+        <div className="callout callout-warning">
+          Email delivery is not configured, so email changes and verification are unavailable. Configure a provider in{" "}
+          <strong>Settings → Email</strong> first.
+        </div>
+      ) : null}
+      {!account.emailReady && account.devCodeFallback ? (
+        <div className="callout callout-info">
+          Local development: email delivery is off, so verification codes will be shown in the dialog instead of being emailed.
+        </div>
+      ) : null}
+
+      <div className="stack">
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <div className="small muted">Owner email</div>
+            <div>
+              <strong>{account.email}</strong>{" "}
+              <Badge tone={account.emailVerifiedAt ? "success" : "warning"}>
+                {account.emailVerifiedAt ? "Verified" : "Not verified"}
+              </Badge>
+            </div>
+            {account.emailVerifiedAt ? (
+              <div className="small muted">Verified {formatDate(account.emailVerifiedAt)}</div>
+            ) : (
+              <div className="small muted">Verify this address to confirm you can receive messages at it.</div>
+            )}
+          </div>
+          <div className="row" style={{ gap: "0.5rem" }}>
+            {!account.emailVerifiedAt ? (
+              <Button size="sm" variant="subtle" onClick={() => onStart("primary", "verify")}>
+                Verify
+              </Button>
+            ) : null}
+            <Button size="sm" onClick={() => onStart("primary", "change")}>
+              Change email
+            </Button>
+          </div>
+        </div>
+
+        <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+          <div>
+            <div className="small muted">Recovery email</div>
+            {account.recoveryEmail ? (
+              <div>
+                <strong>{account.recoveryEmail}</strong>{" "}
+                <Badge tone={account.recoveryEmailVerifiedAt ? "success" : "warning"}>
+                  {account.recoveryEmailVerifiedAt ? "Verified" : "Not verified"}
+                </Badge>
+              </div>
+            ) : (
+              <div className="muted">Not set</div>
+            )}
+            {account.recoveryEmail && account.recoveryEmailVerifiedAt ? (
+              <div className="small muted">Verified {formatDate(account.recoveryEmailVerifiedAt)}</div>
+            ) : (
+              <div className="small muted">Used for security notices. It cannot be used to sign in.</div>
+            )}
+          </div>
+          <div className="row" style={{ gap: "0.5rem" }}>
+            {account.recoveryEmail && !account.recoveryEmailVerifiedAt ? (
+              <Button size="sm" variant="subtle" onClick={() => onStart("recovery", "verify")}>
+                Verify
+              </Button>
+            ) : null}
+            <Button size="sm" onClick={() => onStart("recovery", "change")}>
+              {account.recoveryEmail ? "Change email" : "Add recovery email"}
+            </Button>
+          </div>
+        </div>
+
+        <p className="small muted" style={{ margin: 0 }}>
+          Changing the owner email signs out every other session. A code is sent to the previous address and another to
+          the new address; both must be entered.
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+function AccountEmailDialog({
+  request,
+  account,
+  onClose,
+  onSaved,
+  onSessionChange,
+}: {
+  request: EmailRequestState | null;
+  account: AccountView | null;
+  onClose: () => void;
+  onSaved: () => void;
+  onSessionChange?: (() => void) | undefined;
+}) {
+  const { notify } = useToast();
+  const [email, setEmail] = useState("");
+  const [step, setStep] = useState<"form" | "codes">("form");
+  const [sent, setSent] = useState<EmailChangeRequestResult | null>(null);
+  const [newCode, setNewCode] = useState("");
+  const [previousCode, setPreviousCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    setEmail("");
+    setStep("form");
+    setSent(null);
+    setNewCode("");
+    setPreviousCode("");
+    setError("");
+    setNowTick(Date.now());
+  }, [request?.type, request?.action]);
+
+  useEffect(() => {
+    if (!sent) return;
+    const interval = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [sent]);
+
+  if (!request || !account) return null;
+
+  const typeLabel = request.type === "primary" ? "owner email" : "recovery email";
+  const needsPrevious = Boolean(sent?.sent.some((entry) => entry.side === "previous"));
+  const deliveryBlocked = !account.emailReady && !account.devCodeFallback;
+  const secondsLeft = sent ? Math.max(0, Math.ceil((sent.expiresAt - nowTick) / 1000)) : 0;
+  const expired = Boolean(sent) && secondsLeft <= 0;
+
+  async function send() {
+    if (!request) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<EmailChangeRequestResult>("/api/admin/account/email/request", {
+        method: "POST",
+        body: {
+          type: request.type,
+          action: request.action,
+          ...(request.action === "change" ? { email: email.trim() } : {}),
+        },
+      });
+      setSent(result);
+      setStep("codes");
+      setNewCode("");
+      setPreviousCode("");
+      setNowTick(Date.now());
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (!request || !sent) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/admin/account/email/confirm", {
+        method: "POST",
+        body: {
+          requestId: sent.requestId,
+          code: newCode.trim(),
+          ...(needsPrevious ? { previousCode: previousCode.trim() } : {}),
+        },
+      });
+      notify(request.action === "verify" ? "Email verified" : "Email updated", "success");
+      setSent(null);
+      onSaved();
+      if (request.type === "primary") onSessionChange?.();
+      onClose();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelRequest() {
+    if (sent) {
+      try {
+        await api("/api/admin/account/email/cancel", {
+          method: "POST",
+          body: { requestId: sent.requestId },
+        });
+      } catch {
+        // The request expires on its own if it cannot be cancelled.
+      }
+    }
+    setSent(null);
+    onClose();
+  }
+
+  return (
+    <Modal
+      open
+      title={
+        request.action === "verify"
+          ? `Verify ${typeLabel}`
+          : request.type === "recovery" && !account.recoveryEmail
+            ? "Add recovery email"
+            : `Change ${typeLabel}`
+      }
+      onClose={onClose}
+      footer={
+        step === "form" ? (
+          <>
+            <Button variant="subtle" onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void send()}
+              disabled={busy || deliveryBlocked || (request.action === "change" && !email.trim())}
+            >
+              {busy ? "Sending…" : "Send code"}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="subtle" onClick={() => void cancelRequest()} disabled={busy}>
+              Cancel request
+            </Button>
+            <Button variant="subtle" onClick={() => void send()} disabled={busy}>
+              Resend codes
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void confirm()}
+              disabled={busy || expired || !newCode || (needsPrevious && !previousCode)}
+            >
+              {busy ? "Verifying…" : request.action === "verify" ? "Verify email" : "Confirm change"}
+            </Button>
+          </>
+        )
+      }
+    >
+      {step === "form" ? (
+        <div className="stack">
+          <p style={{ margin: 0 }}>
+            {request.action === "verify"
+              ? `We will send a 6-digit code to ${request.type === "primary" ? account.email : account.recoveryEmail}. Enter it here to mark the address as verified.`
+              : request.type === "primary"
+                ? "Enter the new owner email. A code will be sent to your current address and another to the new address."
+                : account.recoveryEmail
+                  ? "Enter the new recovery email. A code will be sent to the current recovery address and another to the new address."
+                  : "Enter a recovery email. A code will be sent to your owner email and another to the new recovery address."}
+          </p>
+          {request.action === "change" ? (
+            <Field label="New email address" required>
+              <TextInput
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@example.com"
+                autoFocus
+              />
+            </Field>
+          ) : null}
+          {deliveryBlocked ? (
+            <div className="callout callout-danger">Configure email delivery in Settings → Email before continuing.</div>
+          ) : null}
+          {error ? <div className="callout callout-danger">{error}</div> : null}
+        </div>
+      ) : (
+        <div className="stack">
+          <p style={{ margin: 0 }}>
+            Codes were sent to{" "}
+            {sent?.sent.map((entry, index) => (
+              <span key={entry.side}>
+                {index > 0 ? " and " : ""}
+                <strong>{entry.address}</strong> ({entry.side === "previous" ? "previous address" : "new address"})
+              </span>
+            ))}
+            . Both codes must be entered.
+          </p>
+          {sent?.devCodes ? (
+            <div className="callout callout-warning">
+              <strong>Development mode</strong>
+              <div className="small" style={{ marginTop: "0.4rem" }}>
+                Email delivery is off, so the codes are shown here:
+                {sent.devCodes.previous ? (
+                  <div>
+                    Previous address code: <code className="inline-code">{sent.devCodes.previous}</code>
+                  </div>
+                ) : null}
+                <div>
+                  {sent.devCodes.previous ? "New address" : "Verification"} code:{" "}
+                  <code className="inline-code">{sent.devCodes.new}</code>
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {needsPrevious ? (
+            <Field label="Code sent to the previous address" required>
+              <TextInput
+                inputMode="numeric"
+                maxLength={6}
+                value={previousCode}
+                onChange={(event) => setPreviousCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="000000"
+                autoFocus
+              />
+            </Field>
+          ) : null}
+          <Field label={needsPrevious ? "Code sent to the new address" : "Verification code"} required>
+            <TextInput
+              inputMode="numeric"
+              maxLength={6}
+              value={newCode}
+              onChange={(event) => setNewCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="000000"
+              autoFocus={!needsPrevious}
+            />
+          </Field>
+          <p className="small muted" style={{ margin: 0 }}>
+            {expired ? "This request has expired. Resend the codes to try again." : `Codes expire in ${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}.`}
+          </p>
+          {error ? <div className="callout callout-danger">{error}</div> : null}
+        </div>
+      )}
+    </Modal>
   );
 }
 

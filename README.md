@@ -89,7 +89,7 @@ tests/             # vitest (workers pool)
 | Media | `/admin/media` | Upload (canvas thumbnail), AI alt-text |
 | Plugins | `/admin/plugins` | Upload ZIP/JSON, validate, license, AI generator |
 | Appearance | `/admin/appearance` | Design tokens, global CSS, fonts, header/footer slots |
-| Settings | `/admin/settings` | Site, Business, Security, Email, AI, Backup, Updates, API keys |
+| Settings | `/admin/settings` | Site, Business, Account & Security, Email, AI, Backup, Updates, API keys |
 | AI Builder | `/admin/ai` | Plan and build complete sites; recent generations history |
 
 ---

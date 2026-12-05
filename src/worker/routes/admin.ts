@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import type { AppEnv } from "../env";
 import type {
   ActivityRow,
@@ -17,6 +17,9 @@ import {
   businessProfileSchema,
   componentInputSchema,
   designTokenSchema,
+  emailChangeCancelSchema,
+  emailChangeConfirmSchema,
+  emailChangeRequestSchema,
   emailConfigSchema,
   galleryInputSchema,
   imageProviderSettingsSchema,
@@ -32,7 +35,14 @@ import { z } from "zod";
 import { all, first, getSetting, logActivity, now, run, setSetting } from "../db/client";
 import { AppError, fail, ok } from "../lib/response";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
-import { requestIp } from "../services/auth";
+import { findUserById, requestIp } from "../services/auth";
+import {
+  accountViewFrom,
+  cancelEmailChange,
+  confirmEmailChange,
+  requestEmailChange,
+} from "../services/account";
+import { rateLimit } from "../lib/rate-limit";
 import {
   createPagePreview,
   createPostPreview,
@@ -69,6 +79,14 @@ import { encryptSecret } from "../lib/crypto";
 
 function nowIso(value: number | null): string | null {
   return value ? new Date(value).toISOString() : null;
+}
+
+function sessionUserId(c: Context<AppEnv>): string {
+  const user = c.get("user");
+  if (!user || c.get("authMethod") !== "session") {
+    throw new AppError(403, "session_required", "Sign in to manage account email");
+  }
+  return user.id;
 }
 
 function pageView(row: PageRow): Record<string, unknown> {
@@ -948,7 +966,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   // Settings
   app.get("/api/admin/settings", async (c) => {
     const userId = c.get("user")?.id ?? "";
-    const [business, email, ai, update, security, appearance, tokens, imageProviders, recoveryRemaining, recoveryMeta, passkeys] = await Promise.all([
+    const [business, email, ai, update, security, appearance, tokens, imageProviders, recoveryRemaining, recoveryMeta, passkeys, user] = await Promise.all([
       getBusinessProfile(c.env),
       getEmailConfig(c.env),
       getAiConfig(c.env),
@@ -965,6 +983,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
          FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at DESC`,
         userId,
       ),
+      findUserById(c.env, userId),
     ]);
     return ok(c, {
       site: {
@@ -981,6 +1000,9 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
         cloudflareApiToken: update.cloudflareApiToken ? "••••••••" : "",
       },
       security,
+      account: user
+        ? accountViewFrom(c.env, user, email, new URL(c.req.url).hostname)
+        : null,
       appearance,
       tokens,
       imageProviders: {
@@ -1084,6 +1106,39 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     await setSetting(c.env, "security", input);
     await setSetting(c.env, "canonical_host", input.canonicalHost);
     return ok(c, { security: input });
+  });
+
+  // Account email: changing either address requires a code sent to the
+  // previous address and a code sent to the new one.
+  app.post("/api/admin/account/email/request", async (c) => {
+    const userId = sessionUserId(c);
+    const input = emailChangeRequestSchema.parse(await c.req.json());
+    const limit = await rateLimit(
+      c.env,
+      `account-email-request:${userId}:${requestIp(c)}`,
+      5,
+      15 * 60,
+    );
+    if (!limit.allowed) {
+      throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
+    }
+    return ok(c, await requestEmailChange(c, userId, input));
+  });
+
+  app.post("/api/admin/account/email/confirm", async (c) => {
+    const userId = sessionUserId(c);
+    const input = emailChangeConfirmSchema.parse(await c.req.json());
+    const limit = await rateLimit(c.env, `account-email-confirm:${userId}`, 10, 10 * 60);
+    if (!limit.allowed) {
+      throw new AppError(429, "rate_limited", "Too many attempts. Start the change again.");
+    }
+    return ok(c, await confirmEmailChange(c, userId, input));
+  });
+
+  app.post("/api/admin/account/email/cancel", async (c) => {
+    const userId = sessionUserId(c);
+    const input = emailChangeCancelSchema.parse(await c.req.json());
+    return ok(c, { cancelled: await cancelEmailChange(c.env, userId, input.requestId) });
   });
 
   app.get("/api/admin/settings/image-providers", async (c) => {

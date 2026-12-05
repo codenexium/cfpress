@@ -27,6 +27,9 @@ export interface Paginated<T> {
 export interface UserRow {
   id: string;
   email: string;
+  recovery_email: string;
+  email_verified_at: number | null;
+  recovery_email_verified_at: number | null;
   name: string;
   role: "owner" | "admin";
   status: "active" | "disabled";

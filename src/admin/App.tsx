@@ -305,14 +305,22 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
         </header>
 
         <main className="content">
-          <RouteView segments={segments} section={section} />
+          <RouteView segments={segments} section={section} onSessionChange={onSessionChange} />
         </main>
       </div>
     </div>
   );
 }
 
-function RouteView({ segments, section }: { segments: string[]; section: string }) {
+function RouteView({
+  segments,
+  section,
+  onSessionChange,
+}: {
+  segments: string[];
+  section: string;
+  onSessionChange: () => void;
+}) {
   const second = segments[1];
   switch (section) {
     case "dashboard":
@@ -334,7 +342,11 @@ function RouteView({ segments, section }: { segments: string[]; section: string 
     case "appearance":
       return <AppearanceScreen />;
     case "settings":
-      return second ? <SettingsScreen tab={second} /> : <SettingsScreen />;
+      return second ? (
+        <SettingsScreen tab={second} onSessionChange={onSessionChange} />
+      ) : (
+        <SettingsScreen onSessionChange={onSessionChange} />
+      );
     case "ai":
       return <AiBuilderScreen id={second} />;
     default:

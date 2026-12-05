@@ -292,6 +292,15 @@ export interface SecuritySettingsView {
   canonicalHost: string;
 }
 
+export interface AccountView {
+  email: string;
+  emailVerifiedAt: number | null;
+  recoveryEmail: string;
+  recoveryEmailVerifiedAt: number | null;
+  emailReady: boolean;
+  devCodeFallback: boolean;
+}
+
 export interface ImageProviderView {
   enabled: boolean;
   apiKey: string;
@@ -310,6 +319,7 @@ export interface SettingsData {
   ai: AiConfigView;
   update: UpdateConfigView;
   security: SecuritySettingsView;
+  account: AccountView | null;
   appearance: AppearanceData["appearance"];
   tokens: Record<string, string>;
   imageProviders: ImageProvidersView;

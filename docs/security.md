@@ -13,7 +13,7 @@
 
 - 10 single-use codes generated at setup. Hashed with SHA-256 before storage.
 - `POST /api/auth/recovery/verify` consumes a code and creates a session.
-- Regenerate in Admin → Settings → Security.
+- Regenerate in Admin → Settings → Account & Security.
 
 ### Magic Link / OTP
 
@@ -26,6 +26,14 @@
 - KV-backed sessions with 30-day default expiry (configurable).
 - Session token in `cfpress_session` cookie (HttpOnly, Secure, SameSite=Lax).
 - CSRF token in session object; sent via `x-cfpress-csrf` header for mutating requests.
+
+### Account email
+
+- Managed in Admin → Settings → Account & Security.
+- The owner email is the sign-in address; the optional recovery email receives security notices but cannot be used to sign in.
+- Changing either address requires a 6-digit code sent to the previous address **and** a code sent to the new address. Codes are SHA-256 hashed, single-use, valid for 10 minutes, limited to 5 attempts, and rate-limited.
+- Changing the owner email updates the current session and revokes every other session. Both addresses receive a security alert after the change.
+- In local development with `DEV_AUTO_LOGIN=true`, if no email provider is configured the codes are returned to the admin UI instead of being sent. This fallback is loopback-only and never active on a deployed Worker.
 
 ## Encryption at Rest
 
@@ -86,7 +94,7 @@ All responses include:
 
 ## Canonical Host Lock
 
-- Configured in Settings → Security.
+- Configured in Settings → Account & Security.
 - All requests to non-canonical hosts 301-redirect to canonical host.
 - Prevents host-header injection and duplicate content.
 

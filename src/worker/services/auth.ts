@@ -170,6 +170,49 @@ export async function revokeSession(env: Env, userId: string, sessionId: string)
   return false;
 }
 
+/**
+ * Keep the current session signed in but refresh the email it displays.
+ * Session records are the source of truth for the admin shell, so a primary
+ * email change must be written back to the current session as well.
+ */
+export async function updateCurrentSessionEmail(
+  c: Context<AppEnv>,
+  env: Env,
+  email: string,
+): Promise<void> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) return;
+  const key = await sessionKey(token);
+  const session = await env.KV.get<SessionData>(key, "json");
+  if (!session) return;
+  const updated: SessionData = { ...session, email };
+  await env.KV.put(key, JSON.stringify(updated), {
+    expiration: Math.floor(updated.expiresAt / 1000),
+  });
+  c.set("session", updated);
+}
+
+export async function revokeOtherSessions(
+  env: Env,
+  userId: string,
+  keepSessionId: string,
+): Promise<number> {
+  let revoked = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await env.KV.list({ prefix: SESSION_PREFIX, limit: 1000, ...(cursor ? { cursor } : {}) });
+    for (const key of page.keys) {
+      const session = await env.KV.get<SessionData>(key.name, "json");
+      if (session && session.userId === userId && session.id !== keepSessionId) {
+        await env.KV.delete(key.name);
+        revoked += 1;
+      }
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return revoked;
+}
+
 export async function sessionDays(env: Env): Promise<number> {
   const security = await getSetting<{ sessionDays?: number }>(env, "security", {});
   const value = Number(security.sessionDays ?? 30);
