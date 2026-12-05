@@ -59,7 +59,7 @@ This ensures media files are cached at the edge while content pages remain dynam
 |---|---|---|---|
 | `DB` | D1 | Yes | Primary database |
 | `KV` | KV | Yes | Sessions, compiled HTML, media, plugin assets |
-| `AI` | Workers AI | No | AI Studio (default provider) |
+| `AI` | Workers AI | No | AI Builder (default provider) |
 | `ASSETS` | Assets | Yes | Admin SPA static files |
 | `EMAIL` | SendEmail | No | Cloudflare Email Service (requires custom domain) |
 

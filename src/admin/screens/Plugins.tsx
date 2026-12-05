@@ -100,7 +100,7 @@ export function PluginsScreen() {
         setAiOpen(false);
         list.reload();
       } else {
-        notify("Plugin manifest generated. Review it in the AI Studio history.", "success");
+        notify("Plugin manifest generated. Review it in AI Builder's recent generations.", "success");
         setAiOpen(false);
         navigate("/admin/ai");
       }

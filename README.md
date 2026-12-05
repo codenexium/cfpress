@@ -17,7 +17,7 @@ CFPress is a modern publishing platform built entirely on Cloudflare Workers, D1
 | Themes + templates | Components + tags + design tokens |
 | Plugins in PHP | Declarative plugins (SQL + endpoints + shortcodes) |
 | Manual deploy | Git push → CI → auto-deploy + migrations |
-| No AI built-in | AI Studio: pages, components, plugins, alt text |
+| No AI built-in | AI Builder: complete sites, pages, components, plugins, alt text |
 
 ---
 
@@ -44,7 +44,7 @@ When iterating locally you can skip magic links, passcodes, and passkeys:
 
 ### Workers AI in local dev (optional)
 
-Workers AI has no local simulator. To exercise AI Studio / AI Builder locally, set `"remote": true` on the AI binding in your gitignored `wrangler.dev.jsonc`:
+Workers AI has no local simulator. To exercise AI Builder locally, set `"remote": true` on the AI binding in your gitignored `wrangler.dev.jsonc`:
 
 ```jsonc
 "ai": { "binding": "AI", "remote": true }
@@ -59,7 +59,7 @@ Only inference calls reach Cloudflare (and count against your account's AI usage
 ```
 src/
   worker/          # Hono API (routes, services, middleware)
-  admin/           # React 19 SPA (pages, components, AI Studio)
+  admin/           # React 19 SPA (pages, components, AI Builder)
   shared/          # Types, schemas, constants, tag grammar
   lib/             # crypto, css (UnoCSS), html, rate-limit
 migrations/
@@ -90,7 +90,7 @@ tests/             # vitest (workers pool)
 | Plugins | `/admin/plugins` | Upload ZIP/JSON, validate, license, AI generator |
 | Appearance | `/admin/appearance` | Design tokens, global CSS, fonts, header/footer slots |
 | Settings | `/admin/settings` | Site, Business, Security, Email, AI, Backup, Updates, API keys |
-| AI Studio | `/admin/ai` | Generate pages, components, posts, plugins, alt text |
+| AI Builder | `/admin/ai` | Plan and build complete sites; recent generations history |
 
 ---
 
@@ -132,7 +132,7 @@ pnpm format           # prettier
 
 | Binding | Type | Notes |
 |---|---|---|
-| `AI` | Workers AI | Required for AI Studio (default provider) |
+| `AI` | Workers AI | Required for AI Builder (default provider) |
 | `EMAIL` | SendEmail | Cloudflare Email Service (requires custom domain) |
 | `SEND_EMAIL` | EmailMessage | Alternative email binding |
 

@@ -52,7 +52,7 @@ export function DashboardScreen() {
               New page
             </Button>
             <Button variant="primary" icon={<Sparkles size={15} />} onClick={() => navigate("/admin/ai")}>
-              AI Studio
+              AI Builder
             </Button>
           </>
         }
