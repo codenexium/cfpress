@@ -56,6 +56,19 @@ const DEFAULT_OPTIONS: AiBuildOptions = {
   maxPages: 6,
 };
 
+interface GenerationRow {
+  id: string;
+  provider: string;
+  model: string;
+  kind: string;
+  prompt: string;
+  status: string;
+  error: string;
+  tokensIn: number;
+  tokensOut: number;
+  createdAt: string;
+}
+
 function statusTone(status: string): Tone {
   switch (status) {
     case "complete":
@@ -120,6 +133,7 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
   const { navigate } = useRouter();
   const { notify } = useToast();
   const history = useAsync(() => api<{ items: AiBuildSession[] }>("/api/admin/ai/builds"), []);
+  const generations = useAsync(() => api<{ items: GenerationRow[] }>("/api/admin/ai/generations"), []);
   const [instruction, setInstruction] = useState("");
   const [options, setOptions] = useState<AiBuildOptions>(DEFAULT_OPTIONS);
   const [session, setSession] = useState<AiBuildSession | null>(null);
@@ -134,6 +148,7 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
   const [previewLabel, setPreviewLabel] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
+  const [generationsOpen, setGenerationsOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(true);
   const [setupOpen, setSetupOpen] = useState(() => window.innerWidth > 900);
   const runningRef = useRef(false);
@@ -836,6 +851,78 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
                 <p className="builder-muted">No builds yet. Describe your first site above to get started.</p>
               ) : null}
             </div>
+          </div>
+        ) : null}
+      </section>
+
+      <section className={`builder-history ${generationsOpen ? "is-open" : ""}`}>
+        <div className="builder-history-head">
+          <button
+            type="button"
+            className="builder-history-toggle"
+            onClick={() => setGenerationsOpen((open) => !open)}
+            aria-expanded={generationsOpen}
+          >
+            <Sparkles size={15} /> Recent generations
+            <ChevronDown size={16} className="builder-history-chevron" />
+          </button>
+          <Button size="sm" variant="ghost" onClick={generations.reload} title="Refresh generations">
+            <RefreshCw size={14} />
+          </Button>
+        </div>
+
+        {generationsOpen ? (
+          <div className="builder-history-body">
+            {generations.loading ? <Spinner label="Loading generations" /> : null}
+            {generations.error ? <p className="builder-muted">{generations.error}</p> : null}
+            {generations.data && generations.data.items.length === 0 ? (
+              <p className="builder-muted">No generations yet.</p>
+            ) : null}
+            {generations.data && generations.data.items.length > 0 ? (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Kind</th>
+                      <th>Prompt</th>
+                      <th>Provider</th>
+                      <th>Status</th>
+                      <th>Tokens</th>
+                      <th>When</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {generations.data.items.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <Badge tone="info">{item.kind}</Badge>
+                        </td>
+                        <td className="small muted" style={{ maxWidth: 320 }}>
+                          {item.prompt.slice(0, 90)}
+                          {item.prompt.length > 90 ? "…" : ""}
+                        </td>
+                        <td className="small muted">
+                          {item.provider}
+                          <div className="small muted">{item.model}</div>
+                        </td>
+                        <td>
+                          <Badge tone={statusTone(item.status)}>{item.status}</Badge>
+                          {item.error ? (
+                            <div className="small" style={{ color: "var(--danger)" }}>
+                              {item.error}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="small muted">
+                          {item.tokensIn}/{item.tokensOut}
+                        </td>
+                        <td className="small muted">{formatDate(item.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </section>
