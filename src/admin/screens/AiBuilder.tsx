@@ -147,10 +147,10 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
   const [previewUrl, setPreviewUrl] = useState("");
   const [previewLabel, setPreviewLabel] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(true);
-  const [generationsOpen, setGenerationsOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [generationsOpen, setGenerationsOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
-  const [setupOpen, setSetupOpen] = useState(() => window.innerWidth > 900);
+  const [setupOpen, setSetupOpen] = useState(false);
   const runningRef = useRef(false);
   const stopRef = useRef(false);
 
