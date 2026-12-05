@@ -6,7 +6,6 @@ import {
   CircleDashed,
   History,
   Loader2,
-  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
@@ -21,7 +20,7 @@ import {
   Wand2,
   XCircle,
 } from "lucide-react";
-import { AI_BUILD_LIMITS, AI_BUILD_TEMPLATES } from "../../shared/constants";
+import { AI_BUILD_TEMPLATES } from "../../shared/constants";
 import { api, errorMessage } from "../api";
 import { useAsync } from "../hooks";
 import { useRouter } from "../router";
@@ -646,8 +645,8 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
                     </Select>
                   </Field>
                   <p className="builder-muted">
-                    CFPress never overwrites existing pages. Conflicting slugs and paths are auto-suffixed and
-                    reported in the plan. Maximum {AI_BUILD_LIMITS.maxPages} pages.
+                    Never overwrites existing pages. Conflicting slugs and paths are auto-suffixed and
+                    reported in the plan.
                   </p>
                 </div>
               </div>
@@ -658,9 +657,6 @@ export function AiBuilderScreen({ id }: { id?: string | undefined }) {
         <div className={`builder-workspace ${chatOpen ? "" : "is-chat-collapsed"}`}>
           <div className="builder-chat-pane">
             <div className="builder-pane-head builder-pane-head-chat">
-              <span>
-                <MessageSquare size={15} /> Chat
-              </span>
               <button
                 type="button"
                 className="builder-pane-toggle"

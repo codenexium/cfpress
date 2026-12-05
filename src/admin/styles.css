@@ -1025,7 +1025,7 @@ table.data-table {
 .builder-shell {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 200px);
+  height: calc(99vh);
   min-height: 480px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 0.15rem);
@@ -1388,9 +1388,9 @@ table.data-table {
 .builder-pane-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.5rem;
-  padding: 0.15rem 0.1rem 0.8rem;
+  padding: 0.15rem;
   font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.07em;
