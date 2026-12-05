@@ -8,6 +8,7 @@
 - Credentials stored in `webauthn_credentials` table (public key, counter, transports).
 - Registration: `POST /api/auth/passkey/register/options` → `POST /api/auth/passkey/register/verify`
 - Login: `POST /api/auth/passkey/login/options` → `POST /api/auth/passkey/login/verify`
+- Revoke: `DELETE /api/auth/passkey/:id` (session + CSRF required, scoped to the signed-in owner). Removing a passkey does not revoke active sessions. Removing the last one disables passkey sign-in until a replacement is registered; email, passcodes, and recovery codes remain available. The owner receives a security alert.
 
 ### Recovery Codes
 

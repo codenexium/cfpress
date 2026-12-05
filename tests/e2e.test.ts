@@ -334,6 +334,66 @@ describe("CFPress E2E integration", () => {
     expect(((await reused.json()) as { error: { code: string } }).error.code).toBe("invalid_request");
   });
 
+  it("Passkey revoke requires CSRF, removes only the owner's credential, and keeps the session", async () => {
+    const owner = await env.DB.prepare("SELECT id FROM users WHERE email = ?")
+      .bind("owner@example.com")
+      .first<{ id: string }>();
+    expect(owner?.id).toBeTruthy();
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO users (id, email, name, role, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'admin', 'active', ?, ?)`,
+    )
+      .bind("usr_passkey_other", "other@example.com", "Other User", now, now)
+      .run();
+    const insertCredential = (id: string, userId: string, credentialId: string, name: string) =>
+      env.DB.prepare(
+        `INSERT INTO webauthn_credentials
+          (id, user_id, credential_id, public_key, counter, transports, device_type, backed_up, name, registered_ip, created_at)
+         VALUES (?, ?, ?, ?, 0, '[]', 'singleDevice', 0, ?, '127.0.0.1', ?)`,
+      )
+        .bind(id, userId, credentialId, "test-public-key", name, now)
+        .run();
+    await insertCredential("pk_test_owner", owner!.id, "cred_test_owner", "Owner key");
+    await insertCredential("pk_test_other", "usr_passkey_other", "cred_test_other", "Other key");
+
+    const other = await SELF.fetch("http://localhost/api/auth/passkey/pk_test_other", {
+      method: "DELETE",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(other.status).toBe(404);
+
+    const noCsrf = await SELF.fetch("http://localhost/api/auth/passkey/pk_test_owner", {
+      method: "DELETE",
+      headers: { Cookie: sessionCookie },
+    });
+    expect(noCsrf.status).toBe(403);
+    expect(((await noCsrf.json()) as { error: { code: string } }).error.code).toBe("csrf_failed");
+
+    const revoked = await SELF.fetch("http://localhost/api/auth/passkey/pk_test_owner", {
+      method: "DELETE",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(revoked.status).toBe(200);
+    const data = await revoked.json();
+    expect(data.data.revoked).toBe(true);
+    expect(data.data.remaining).toBe(0);
+
+    const gone = await env.DB.prepare("SELECT id FROM webauthn_credentials WHERE id = ?")
+      .bind("pk_test_owner")
+      .first();
+    expect(gone).toBeNull();
+
+    const session = await SELF.fetch("http://localhost/api/auth/session", {
+      headers: { Cookie: sessionCookie },
+    });
+    const sessionData = await session.json();
+    expect(sessionData.data.authenticated).toBe(true);
+
+    await env.DB.prepare("DELETE FROM webauthn_credentials WHERE user_id = ?").bind("usr_passkey_other").run();
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind("usr_passkey_other").run();
+  });
+
   it("AI model list returns Workers AI models", async () => {
     const res = await SELF.fetch(
       "http://localhost/api/admin/ai/models?provider=workers-ai",

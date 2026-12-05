@@ -314,6 +314,53 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     return ok(c, { registered: true });
   });
 
+  app.delete("/api/auth/passkey/:id", async (c) => {
+    const user = c.get("user");
+    if (!user || c.get("authMethod") !== "session") {
+      throw new AppError(403, "session_required", "Sign in to manage passkeys");
+    }
+    assertCsrf(c);
+    const id = c.req.param("id");
+    const passkey = await first<{ name: string }>(
+      c.env.DB,
+      "SELECT name FROM webauthn_credentials WHERE id = ? AND user_id = ?",
+      id,
+      user.id,
+    );
+    if (!passkey) throw new AppError(404, "not_found", "Passkey not found");
+    const deleted = await run(
+      c.env.DB,
+      "DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?",
+      id,
+      user.id,
+    );
+    if (!deleted.meta.changes) throw new AppError(404, "not_found", "Passkey not found");
+    const remainingRow = await first<{ count: number }>(
+      c.env.DB,
+      "SELECT COUNT(*) AS count FROM webauthn_credentials WHERE user_id = ?",
+      user.id,
+    );
+    const remaining = remainingRow?.count ?? 0;
+    await logActivity(c.env, {
+      actorId: user.id,
+      actorEmail: user.email,
+      action: "auth.passkey.revoke",
+      entityType: "passkey",
+      entityId: id,
+      detail: { name: passkey.name, remaining },
+      ip: requestIp(c),
+    });
+    await Promise.allSettled([
+      sendSecurityAlert(
+        c.env,
+        user.email,
+        "A passkey was removed",
+        `The passkey "${passkey.name}" was removed from your account from ${requestIp(c)}. If this was not you, review your active sessions and recovery codes immediately.`,
+      ),
+    ]);
+    return ok(c, { revoked: true, remaining });
+  });
+
   app.post("/api/auth/passkey/login/options", async (c) => {
     const body = passkeyLoginOptionsSchema.parse(await c.req.json().catch(() => ({})));
     const { rpID } = origin(c);

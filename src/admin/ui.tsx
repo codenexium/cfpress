@@ -92,10 +92,11 @@ export function Button({
 export function IconButton({
   label,
   children,
+  className = "",
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
-    <button className="icon-btn" title={label} aria-label={label} {...props}>
+    <button className={`icon-btn ${className}`.trim()} title={label} aria-label={label} {...props}>
       {children}
     </button>
   );

@@ -18,6 +18,7 @@ import type {
   ApiKeyView,
   BackupItem,
   ImageProvidersView,
+  PasskeyView,
   ReleaseManifestView,
   SettingsData,
   UpdateCheckView,
@@ -263,6 +264,7 @@ function SecuritySettings({
   const [sessions, setSessions] = useState<Array<{ id: string; createdAt: number; expiresAt: number; userAgent: string; ip: string; current: boolean }>>([]);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [passkeyName, setPasskeyName] = useState("Primary passkey");
+  const [passkeyToRevoke, setPasskeyToRevoke] = useState<PasskeyView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [emailRequest, setEmailRequest] = useState<EmailRequestState | null>(null);
 
@@ -313,6 +315,29 @@ function SecuritySettings({
       });
       setCodes(result.codes);
       notify(result.warning, "warning");
+      onSaved();
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function revokePasskey() {
+    if (!passkeyToRevoke || busy === "passkey-revoke") return;
+    setBusy("passkey-revoke");
+    try {
+      const result = await api<{ revoked: boolean; remaining: number }>(
+        `/api/auth/passkey/${passkeyToRevoke.id}`,
+        { method: "DELETE" },
+      );
+      setPasskeyToRevoke(null);
+      notify(
+        result.remaining === 0
+          ? "Passkey revoked. Passkey sign-in is disabled until you register a new one."
+          : "Passkey revoked",
+        result.remaining === 0 ? "warning" : "success",
+      );
       onSaved();
     } catch (cause) {
       notify(errorMessage(cause), "danger");
@@ -407,6 +432,14 @@ function SecuritySettings({
                 <div className="small muted">Registered {formatDate(passkey.createdAt)}{passkey.ip ? ` from ${passkey.ip}` : ""}</div>
                 {passkey.lastUsedAt ? <div className="small muted">Last used {formatDate(passkey.lastUsedAt)}</div> : null}
               </div>
+              <IconButton
+                label={`Revoke ${passkey.name}`}
+                className="is-danger"
+                onClick={() => setPasskeyToRevoke(passkey)}
+                disabled={busy === "passkey-revoke"}
+              >
+                <Trash2 size={15} />
+              </IconButton>
             </div>
           ))}
           <div className="row" style={{ alignItems: "flex-end" }}>
@@ -421,6 +454,25 @@ function SecuritySettings({
           </div>
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(passkeyToRevoke)}
+        title="Revoke passkey?"
+        message={
+          passkeyToRevoke
+            ? `Remove “${passkeyToRevoke.name}” from your account? This authenticator will no longer be able to sign in.${
+                data.passkeys.length <= 1
+                  ? " This is your only passkey, so passkey sign-in will be disabled. Email links, passcodes, and recovery codes still work if configured."
+                  : ""
+              }`
+            : ""
+        }
+        confirmLabel={busy === "passkey-revoke" ? "Revoking…" : "Revoke passkey"}
+        onConfirm={() => void revokePasskey()}
+        onClose={() => {
+          if (busy !== "passkey-revoke") setPasskeyToRevoke(null);
+        }}
+      />
 
       <Card title="Active sessions" actions={<Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void loadSessions()}>Refresh</Button>}>
         <div className="stack">
