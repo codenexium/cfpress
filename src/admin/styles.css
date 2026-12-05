@@ -131,6 +131,16 @@ pre {
   grid-template-columns: 250px minmax(0, 1fr);
 }
 
+.app-shell.is-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.app-shell.is-sidebar-collapsed .sidebar {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -141,6 +151,7 @@ pre {
   color: #e2e8f0;
   padding: 1.25rem 0.9rem;
   overflow-y: auto;
+  transition: opacity 0.15s ease;
 }
 
 .sidebar-brand {
@@ -220,10 +231,6 @@ pre {
   flex-direction: column;
 }
 
-.mobile-bar {
-  display: none;
-}
-
 .topbar {
   display: flex;
   align-items: center;
@@ -237,9 +244,31 @@ pre {
   z-index: 20;
 }
 
+/* The compact bar shares .topbar styling but is only shown on small screens. */
+.topbar.mobile-bar {
+  display: none;
+}
+
 .topbar-title {
   font-size: 0.9rem;
   color: var(--muted);
+}
+
+.topbar-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.topbar-head .topbar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-menu-btn {
+  flex: none;
 }
 
 .topbar-actions {
@@ -641,6 +670,9 @@ pre {
 .error-state {
   text-align: center;
   padding: 2.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
   color: var(--muted);
 }
 
@@ -990,7 +1022,8 @@ table.data-table {
 }
 
 @media (max-width: 900px) {
-  .app-shell {
+  .app-shell,
+  .app-shell.is-sidebar-collapsed {
     grid-template-columns: 1fr;
   }
 
@@ -1003,12 +1036,22 @@ table.data-table {
     transition: transform 0.18s;
   }
 
+  .app-shell.is-sidebar-collapsed .sidebar {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
   .sidebar.is-open {
     transform: translateX(0);
   }
 
-  .mobile-bar {
+  .topbar.mobile-bar {
     display: flex;
+  }
+
+  .topbar-menu-btn {
+    display: none;
   }
 
   .editor-grid {

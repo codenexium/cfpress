@@ -138,13 +138,23 @@ function Root() {
 function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionChange: () => void }) {
   const { path, navigate } = useRouter();
   const { notify } = useToast();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 900);
   const segments = adminSegments(path);
   const section = segments[0] ?? "dashboard";
 
   useEffect(() => {
-    setMenuOpen(false);
+    // On compact screens the sidebar is an overlay, so close it after navigating.
+    if (window.innerWidth <= 900) setSidebarOpen(false);
   }, [path]);
+
+  useEffect(() => {
+    const compact = window.matchMedia("(max-width: 900px)");
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setSidebarOpen(false);
+    };
+    compact.addEventListener("change", onChange);
+    return () => compact.removeEventListener("change", onChange);
+  }, []);
 
   const nav: NavItem[] = [
     { label: "Dashboard", path: "/admin/", icon: "layout-dashboard" },
@@ -190,8 +200,8 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
   }
 
   return (
-    <div className="app-shell">
-      <aside className={`sidebar ${menuOpen ? "is-open" : ""}`}>
+    <div className={`app-shell ${sidebarOpen ? "" : "is-sidebar-collapsed"}`}>
+      <aside className={`sidebar ${sidebarOpen ? "is-open" : ""}`}>
         <div className="sidebar-brand">
           <svg className="brand-mark" viewBox="0 0 40 40" aria-hidden="true">
             <rect width="40" height="40" rx="10" fill="#4F46E5" />
@@ -261,15 +271,30 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
 
       <div className="main-column">
         <div className="mobile-bar topbar">
-          <button className="icon-btn" aria-label="Open menu" onClick={() => setMenuOpen((value) => !value)}>
-            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          <button
+            className="icon-btn"
+            aria-label={sidebarOpen ? "Close menu" : "Open menu"}
+            aria-expanded={sidebarOpen}
+            onClick={() => setSidebarOpen((value) => !value)}
+          >
+            {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
           </button>
           <strong>CFPress</strong>
           <span />
         </div>
         <header className="topbar">
-          <div className="topbar-title">
-            {session.siteName} · <strong style={{ color: "var(--slate)" }}>{title}</strong>
+          <div className="topbar-head">
+            <button
+              className="icon-btn topbar-menu-btn"
+              aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen((value) => !value)}
+            >
+              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
+            <div className="topbar-title">
+              {session.siteName} · <strong style={{ color: "var(--slate)" }}>{title}</strong>
+            </div>
           </div>
           <div className="topbar-actions">
             {session.devAutoLogin ? <Badge tone="warning">Dev auto-login</Badge> : null}
