@@ -20,7 +20,7 @@ import {
 import { api, errorMessage, setCsrfToken } from "./api";
 import type { SessionInfo } from "./types";
 import { RouterProvider, adminSegments, useRouter } from "./router";
-import { Spinner, useToast } from "./ui";
+import { Badge, Spinner, useToast } from "./ui";
 import { AuthBrand, LoginScreen, SetupScreen } from "./screens/Auth";
 import { DashboardScreen } from "./screens/Dashboard";
 import { PagesScreen } from "./screens/Pages";
@@ -274,6 +274,7 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
             {session.siteName} · <strong style={{ color: "var(--slate)" }}>{title}</strong>
           </div>
           <div className="topbar-actions">
+            {session.devAutoLogin ? <Badge tone="warning">Dev auto-login</Badge> : null}
             <a className="btn btn-sm btn-secondary" href="/" target="_blank" rel="noreferrer">
               <ExternalLink size={14} /> View site
             </a>

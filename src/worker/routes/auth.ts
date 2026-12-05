@@ -39,6 +39,7 @@ import {
 } from "../services/challenges";
 import { sendMagicLink, sendOtp, sendSecurityAlert } from "../services/email";
 import { isSetupComplete, siteName } from "../services/settings";
+import { isDevAutoLogin } from "../services/dev-auth";
 
 const emailRequestSchema = z.object({ email: z.string().email().max(320) });
 const otpVerifySchema = z.object({ email: z.string().email().max(320), code: z.string().regex(/^\d{6}$/) });
@@ -114,6 +115,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       csrf: session?.csrf ?? null,
       setupComplete,
       siteName: name,
+      devAutoLogin: isDevAutoLogin(c.env, new URL(c.req.url).hostname),
       pluginNav: await pluginNav(c.env),
     });
   });

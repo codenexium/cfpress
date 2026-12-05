@@ -12,6 +12,7 @@ export interface SessionInfo {
   csrf: string | null;
   setupComplete: boolean;
   siteName: string;
+  devAutoLogin?: boolean;
   pluginNav: Array<{ slug: string; label: string; icon: string; route: string }>;
 }
 

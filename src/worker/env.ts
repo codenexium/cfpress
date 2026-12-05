@@ -18,6 +18,7 @@ export interface Env {
   AI?: Ai;
   EMAIL?: EmailBinding;
   APP_ENV?: string;
+  DEV_AUTO_LOGIN?: string;
   CFPRESS_VERSION?: string;
   CFPRESS_ENCRYPTION_KEY?: string;
   SETUP_TOKEN?: string;

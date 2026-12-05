@@ -32,6 +32,26 @@ pnpm dev                         # runs wrangler dev + vite admin build
 
 Open http://localhost:8787 — you'll be redirected to `/admin/setup`. Paste the `SETUP_TOKEN` from your `.dev.vars` to create the owner account.
 
+### Local development without login (optional)
+
+When iterating locally you can skip magic links, passcodes, and passkeys:
+
+1. Copy `wrangler.jsonc` to `wrangler.dev.jsonc` (`wrangler.dev.jsonc` is gitignored).
+2. Keep `"APP_ENV": "development"` and add `"DEV_AUTO_LOGIN": "true"` under `vars`.
+3. Run `pnpm build:admin && npx wrangler dev --config wrangler.dev.jsonc`.
+
+`/admin/` then opens as the local owner, and a fresh local database is set up automatically. The flag only activates when `APP_ENV=development` **and** the request host is loopback, and it is never present in the committed config — so deployed sites always require authentication.
+
+### Workers AI in local dev (optional)
+
+Workers AI has no local simulator. To exercise AI Studio / AI Builder locally, set `"remote": true` on the AI binding in your gitignored `wrangler.dev.jsonc`:
+
+```jsonc
+"ai": { "binding": "AI", "remote": true }
+```
+
+Only inference calls reach Cloudflare (and count against your account's AI usage); D1, KV, and assets stay local. Wrangler uses your `wrangler login` credentials. Alternatively, configure an OpenAI, Gemini, or Anthropic API key in **Settings → AI**, which works locally without remote bindings.
+
 ---
 
 ## Architecture

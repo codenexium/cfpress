@@ -6,10 +6,15 @@ import { AppError } from "../lib/response";
 import { ensureMigrations } from "../db/migrations";
 import {
   assertCsrf,
+  createSession,
+  isSecureRequest,
   readSession,
   requestIp,
+  userAgent,
   verifyApiKey,
+  writeSessionCookie,
 } from "../services/auth";
+import { isDevAutoLogin, resolveDevUser } from "../services/dev-auth";
 
 export const requestContext = createMiddleware<AppEnv>(async (c, next) => {
   c.set("requestId", c.req.header("cf-ray") ?? randomId("req"));
@@ -72,6 +77,23 @@ export const sessionLoader = createMiddleware<AppEnv>(async (c, next) => {
       role: session.role,
     };
     c.set("user", user);
+    c.set("authMethod", "session");
+  } else if (isDevAutoLogin(c.env, new URL(c.req.url).hostname)) {
+    const user = await resolveDevUser(c.env, c);
+    const days = 30;
+    const { token, session: devSession } = await createSession(c.env, user, {
+      userAgent: userAgent(c),
+      ip: requestIp(c),
+      days,
+    });
+    writeSessionCookie(c, token, { secure: isSecureRequest(c), days });
+    c.set("session", devSession);
+    c.set("user", {
+      id: user.id,
+      email: user.email,
+      name: user.name || user.email,
+      role: user.role,
+    });
     c.set("authMethod", "session");
   }
   await next();
