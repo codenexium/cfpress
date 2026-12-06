@@ -387,12 +387,13 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       for (const [name, data] of Object.entries(files)) {
         if (name.endsWith("cfpress-plugin.json")) continue;
         const normalized = name.replace(/^\/+/, "");
+        const arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
         if (normalized.startsWith("admin/")) {
           const key = `plugin-admin:${slug}/${normalized.replace(/^admin\//, "")}`;
-          promises.push(c.env.KV.put(key, data as unknown as ArrayBuffer));
+          promises.push(c.env.KV.put(key, arrayBuffer));
         } else {
           const key = `plugin-asset:${slug}/${normalized}`;
-          promises.push(c.env.KV.put(key, data as unknown as ArrayBuffer));
+          promises.push(c.env.KV.put(key, arrayBuffer));
         }
       }
       await Promise.all(promises);
