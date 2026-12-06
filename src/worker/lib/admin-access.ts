@@ -72,6 +72,19 @@ export function adminAccessRule(method: string, pathname: string): AdminAccessRu
     return { kind: "scope", scope: write ? "content:write" : "content:read" };
   }
 
+  // Plugin admin routes: content scope for plugin-managed resources.
+  if (pathname.startsWith("/api/admin/plugins/") && pathname !== "/api/admin/plugins" && !pathname.endsWith("/admin-view")) {
+    const segments = pathname.slice("/api/admin/plugins/".length).split("/");
+    // /api/admin/plugins/:slug (detail) -> read
+    // /api/admin/plugins/:slug/* (sub-resources) -> write for mutations, read for GET
+    if (segments.length === 1 && !segments[0]) return { kind: "scope", scope: "plugins:read" };
+    return { kind: "scope", scope: write ? "content:write" : "content:read" };
+  }
+
+  // Plugin public endpoints (/api/plugins/:slug/*) are not under /api/admin,
+  // so they do not pass through adminGuard. Auth is enforced per-endpoint
+  // in executeEndpoint (auth: "admin" requires session; "public" is open).
+
   if (pathname === "/api/admin/tag-reference") {
     return { kind: "scope", scope: "content:read" };
   }

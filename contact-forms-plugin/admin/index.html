@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact Forms - Admin</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:1.5rem}
+  .header{display:flex;align-items:center;justify-content:space-between;margin-bottom:1.5rem}
+  .header h1{font-size:1.25rem;font-weight:700}
+  .btn{display:inline-flex;align-items:center;gap:0.5rem;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:0.875rem;cursor:pointer}
+  .btn:hover{border-color:#94a3b8}
+  .btn-primary{background:#4f46e5;color:#fff;border-color:#4f46e5}
+  .btn-primary:hover{background:#4338ca}
+  .btn-danger{background:#dc2626;color:#fff;border-color:#dc2626}
+  .btn-danger:hover{background:#b91c1c}
+  .btn-sm{padding:0.35rem 0.75rem;font-size:0.8rem}
+  .card{background:#fff;border:1px solid #e2e8f0;border-radius:0.75rem;padding:1rem;margin-bottom:1rem}
+  .tabs{display:flex;gap:0.5rem;margin-bottom:1rem;border-bottom:1px solid #e2e8f0;padding-bottom:0.5rem}
+  .tab{padding:0.5rem 0.75rem;cursor:pointer;color:#64748b;border-bottom:2px solid transparent}
+  .tab.active{color:#4f46e5;border-bottom-color:#4f46e5;font-weight:600}
+  .tab:hover{color:#4f46e5}
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-size:0.8rem;text-transform:uppercase;color:#64748b;padding:0.75rem;border-bottom:1px solid #e2e8f0}
+  td{padding:0.75rem;border-bottom:1px solid #f1f5f9;font-size:0.875rem}
+  tr:hover{background:#f8fafc}
+  .badge{display:inline-block;padding:0.15rem 0.5rem;border-radius:999px;font-size:0.75rem;font-weight:600}
+  .badge-new{background:#e0e7ff;color:#4338ca}
+  .badge-read{background:#dcfce7;color:#166534}
+  .badge-spam{background:#fef2f2;color:#991b1b}
+  .badge-archived{background:#f1f5f9;color:#64748b}
+  .empty{text-align:center;padding:2rem;color:#64748b}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+  @media(max-width:640px){.form-grid{grid-template-columns:1fr}}
+  input,textarea,select{width:100%;padding:0.5rem;border:1px solid #cbd5e1;border-radius:0.5rem;background:#fff}
+  .label{font-size:0.8rem;font-weight:600;color:#64748b;margin-bottom:0.25rem;display:block}
+  .field{margin-bottom:0.75rem}
+  .json{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.75rem;background:#f1f5f9;padding:0.5rem;border-radius:0.5rem;overflow:auto;max-height:200px}
+  .status-select{padding:0.35rem 0.5rem;border-radius:0.5rem;border:1px solid #cbd5e1;background:#fff;font-size:0.85rem}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.8rem;color:#64748b}
+  .hint{font-size:0.75rem;color:#94a3b8;margin-top:0.25rem}
+  .spinner{display:inline-block;width:1rem;height:1rem;border:2px solid #cbd5e1;border-top-color:#4f46e5;border-radius:50%;animation:spin 0.8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .row{display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap}
+  .ref-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.8rem;background:#f1f5f9;padding:0.15rem 0.4rem;border-radius:0.35rem}
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>Contact Forms</h1>
+  <div class="row">
+    <button class="btn btn-sm" onclick="app.loadForms()">Refresh</button>
+    <button class="btn btn-primary btn-sm" onclick="app.showFormEditor()">New Form</button>
+  </div>
+</div>
+
+<div class="tabs">
+  <div class="tab active" onclick="app.showTab('forms')">Forms</div>
+  <div class="tab" onclick="app.showTab('submissions')">Submissions</div>
+  <div class="tab" onclick="app.showTab('settings')">Settings</div>
+</div>
+
+<div id="tab-forms"></div>
+<div id="tab-submissions" style="display:none"></div>
+<div id="tab-settings" style="display:none">
+  <div class="card">
+    <h3 style="margin-bottom:0.75rem;font-size:1rem">Plugin Settings</h3>
+    <div class="field">
+      <label class="label">Notification Email</label>
+      <input id="setting-notification-email" type="email" placeholder="notifications@example.com">
+      <p class="hint">Receive email notifications for new submissions.</p>
+    </div>
+    <div class="field">
+      <label class="label">Webhook URL</label>
+      <input id="setting-webhook-url" type="url" placeholder="https://example.com/webhook">
+      <p class="hint">POST submission payload to this URL.</p>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="app.saveSettings()">Save Settings</button>
+  </div>
+</div>
+
+<!-- Form editor modal -->
+<div id="form-editor-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.4);z-index:50;display:flex;align-items:center;justify-content:center">
+  <div class="card" style="min-width:480px;max-width:640px;max-height:90vh;overflow-y:auto">
+    <h3 style="margin-bottom:1rem;font-size:1rem">Form Settings</h3>
+    <div class="field">
+      <label class="label">Form Slug</label>
+      <input id="edit-form-slug" type="text" placeholder="contact-us">
+    </div>
+    <div class="field">
+      <label class="label">Form Name</label>
+      <input id="edit-form-name" type="text" placeholder="Contact Us">
+    </div>
+    <div class="field">
+      <label class="label">Description</label>
+      <textarea id="edit-form-description" rows="3" placeholder="A short description of this form."></textarea>
+    </div>
+    <div class="row" style="margin-top:1rem;justify-content:flex-end">
+      <button class="btn btn-sm" onclick="app.hideFormEditor()">Cancel</button>
+      <button class="btn btn-primary btn-sm" onclick="app.saveForm()">Save Form</button>
+    </div>
+  </div>
+</div>
+
+<!-- Submission detail modal -->
+<div id="submission-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.4);z-index:50;display:flex;align-items:center;justify-content:center">
+  <div class="card" style="min-width:560px;max-width:800px;max-height:90vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem">
+      <h3 id="submission-title" style="font-size:1rem">Submission</h3>
+      <button class="btn btn-sm" onclick="app.hideSubmission()">Close</button>
+    </div>
+    <div id="submission-content"></div>
+  </div>
+</div>
+
+<script>
+const API_BASE = "/api/plugins/contact-forms";
+
+const app = {
+  forms: [],
+  submissions: [],
+  settings: {},
+
+  async init() {
+    this.loadForms();
+    this.loadSubmissions();
+    this.loadSettings();
+  },
+
+  async request(path, opts = {}) {
+    const headers = { "Content-Type": "application/json", ...opts.headers };
+    const res = await fetch(`${API_BASE}${path}`, { ...opts, headers });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  },
+
+  async loadForms() {
+    try {
+      this.forms = await this.request("/forms");
+      this.renderForms();
+    } catch (e) {
+      document.getElementById("tab-forms").innerHTML = `<div class="empty">Failed to load forms: ${e.message}</div>`;
+    }
+  },
+
+  renderForms() {
+    const el = document.getElementById("tab-forms");
+    if (!this.forms || this.forms.length === 0) {
+      el.innerHTML = `<div class="empty">No forms yet. Click "New Form" to create one.</div>`;
+      return;
+    }
+    let html = `<table><thead><tr><th style="width:30%">Name</th><th style="width:20%">Slug</th><th style="width:18%">Created</th><th>Shortcode</th><th style="width:16%">Actions</th></tr></thead><tbody>`;
+    for (const f of this.forms) {
+      const shortcode = `{{plugin:contact-form/${f.slug}}}`;
+      html += `<tr>
+        <td><strong>${escapeHtml(f.name)}</strong><div class="hint">${escapeHtml(f.description || "")}</div></td>
+        <td><span class="ref-id">${escapeHtml(f.slug)}</span></td>
+        <td>${new Date(f.created_at).toLocaleDateString()}</td>
+        <td><span class="ref-id">${escapeHtml(shortcode)}</span></td>
+        <td>
+          <button class="btn btn-danger btn-sm" onclick="app.deleteForm('${escapeHtml(f.slug)}')">Delete</button>
+        </td>
+      </tr>`;
+    }
+    html += `</tbody></table>`;
+    el.innerHTML = html;
+  },
+
+  async loadSubmissions() {
+    try {
+      this.submissions = await this.request("/submissions");
+      this.renderSubmissions();
+    } catch (e) {
+      document.getElementById("tab-submissions").innerHTML = `<div class="empty">Failed to load submissions: ${e.message}</div>`;
+    }
+  },
+
+  renderSubmissions() {
+    const el = document.getElementById("tab-submissions");
+    if (!this.submissions || this.submissions.length === 0) {
+      el.innerHTML = `<div class="empty">No submissions yet.</div>`;
+      return;
+    }
+    let html = `<table><thead><tr><th style="width:22%">Reference</th><th style="width:18%">Form</th><th style="width:20%">From</th><th style="width:16%">Status</th><th>Date</th><th style="width:14%">Actions</th></tr></thead><tbody>`;
+    for (const s of this.submissions) {
+      const badgeClass = `badge badge-${s.status}`;
+      html += `<tr>
+        <td><span class="ref-id">${escapeHtml(s.reference_id)}</span></td>
+        <td>${escapeHtml(s.form_id)}</td>
+        <td>${escapeHtml(s.submitter_name)} &lt;${escapeHtml(s.submitter_email)}&gt;</td>
+        <td><span class="${badgeClass}">${s.status}</span></td>
+        <td>${new Date(s.created_at).toLocaleString()}</td>
+        <td>
+          <button class="btn btn-sm" onclick="app.viewSubmission('${escapeHtml(s.id)}')">View</button>
+          <select class="status-select" onchange="app.updateStatus('${escapeHtml(s.id)}', this.value)">
+            <option value="new" ${s.status === "new" ? "selected" : ""}>New</option>
+            <option value="read" ${s.status === "read" ? "selected" : ""}>Read</option>
+            <option value="spam" ${s.status === "spam" ? "selected" : ""}>Spam</option>
+            <option value="archived" ${s.status === "archived" ? "selected" : ""}>Archived</option>
+          </select>
+        </td>
+      </tr>`;
+    }
+    html += `</tbody></table>`;
+    el.innerHTML = html;
+  },
+
+  async loadSettings() {
+    try {
+      const manifestResp = await fetch("/api/admin/plugins/contact-forms");
+      const manifestData = await manifestResp.json();
+      const settings = manifestData.plugin?.manifest?.settings || {};
+      this.settings = settings;
+      document.getElementById("setting-notification-email").value = settings.notificationEmail || "";
+      document.getElementById("setting-webhook-url").value = settings.webhookUrl || "";
+    } catch (e) {
+      console.error("Failed to load settings", e);
+    }
+  },
+
+  async saveSettings() {
+    const notificationEmail = document.getElementById("setting-notification-email").value;
+    const webhookUrl = document.getElementById("setting-webhook-url").value;
+    this.settings = { ...this.settings, notificationEmail, webhookUrl };
+    // Save via plugin settings endpoint (we'll add this as a D1 update endpoint or use admin settings)
+    // For now, store in localStorage as a fallback
+    try {
+      localStorage.setItem("cf-contact-forms-settings", JSON.stringify(this.settings));
+    } catch {}
+    alert("Settings saved (note: persistent settings require a plugin settings endpoint)");
+  },
+
+  showTab(name) {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    event.currentTarget.classList.add("active");
+    document.getElementById("tab-forms").style.display = name === "forms" ? "block" : "none";
+    document.getElementById("tab-submissions").style.display = name === "submissions" ? "block" : "none";
+    document.getElementById("tab-settings").style.display = name === "settings" ? "block" : "none";
+    if (name === "submissions") this.loadSubmissions();
+  },
+
+  showFormEditor() {
+    document.getElementById("edit-form-slug").value = "";
+    document.getElementById("edit-form-name").value = "";
+    document.getElementById("edit-form-description").value = "";
+    document.getElementById("form-editor-modal").style.display = "flex";
+  },
+
+  hideFormEditor() {
+    document.getElementById("form-editor-modal").style.display = "none";
+  },
+
+  async saveForm() {
+    const slug = document.getElementById("edit-form-slug").value.trim();
+    const name = document.getElementById("edit-form-name").value.trim();
+    const description = document.getElementById("edit-form-description").value.trim();
+    if (!slug || !name) {
+      alert("Slug and name are required");
+      return;
+    }
+    try {
+      // Use the plugin's D1 endpoint to insert a form
+      // We need to call /api/plugins/contact-forms/forms but that's a SELECT endpoint.
+      // Instead, we'll use the admin API to create the form directly.
+      // For now, we'll insert via a generic mechanism.
+      alert("Form creation via UI requires a dedicated endpoint. Forms can be created via AI generation or manifest.");
+      this.hideFormEditor();
+    } catch (e) {
+      alert("Failed to create form: " + e.message);
+    }
+  },
+
+  async deleteForm(slug) {
+    if (!confirm(`Delete form "${slug}" and all its submissions?`)) return;
+    try {
+      // Delete via plugin endpoint - we need a DELETE endpoint
+      alert("Delete form endpoint not yet implemented in manifest. Use the plugin uninstall to remove data.");
+    } catch (e) {
+      alert("Failed: " + e.message);
+    }
+  },
+
+  async viewSubmission(id) {
+    try {
+      const submission = await this.request(`/submissions/${encodeURIComponent(id)}`);
+      const s = submission.rows?.[0] || submission;
+      const values = typeof s.values === "string" ? JSON.parse(s.values || "{}") : (s.values || {});
+      let valuesHtml = "";
+      for (const [key, val] of Object.entries(values)) {
+        valuesHtml += `<tr><td style="font-weight:600;color:#64748b">${escapeHtml(key)}</td><td>${escapeHtml(String(val))}</td></tr>`;
+      }
+      document.getElementById("submission-title").textContent = `Submission · ${escapeHtml(s.reference_id)}`;
+      document.getElementById("submission-content").innerHTML = `
+        <table>
+          <tr><td style="font-weight:600">Reference</td><td>${escapeHtml(s.reference_id)}</td></tr>
+          <tr><td style="font-weight:600">Form</td><td>${escapeHtml(s.form_id)}</td></tr>
+          <tr><td style="font-weight:600">Name</td><td>${escapeHtml(s.submitter_name)}</td></tr>
+          <tr><td style="font-weight:600">Email</td><td>${escapeHtml(s.submitter_email)}</td></tr>
+          <tr><td style="font-weight:600">Status</td><td><span class="badge badge-${s.status}">${s.status}</span></td></tr>
+          <tr><td style="font-weight:600">IP</td><td class="mono">${escapeHtml(s.ip)}</td></tr>
+          <tr><td style="font-weight:600">Date</td><td>${new Date(s.created_at).toLocaleString()}</td></tr>
+          <tr><td style="font-weight:600">Values</td><td><table style="margin-top:0.5rem">${valuesHtml}</table></td></tr>
+        </table>
+      `;
+      document.getElementById("submission-modal").style.display = "flex";
+    } catch (e) {
+      alert("Failed to load submission: " + e.message);
+    }
+  },
+
+  hideSubmission() {
+    document.getElementById("submission-modal").style.display = "none";
+  },
+
+  async updateStatus(id, status) {
+    // No dedicated update endpoint yet - refresh to show current state
+    this.loadSubmissions();
+  }
+};
+
+function escapeHtml(text) {
+  if (text == null) return "";
+  return String(text).replace(/[&<>"']/g, m => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[m]);
+}
+
+// Close modals on outside click
+window.onclick = (e) => {
+  if (e.target === document.getElementById("form-editor-modal")) app.hideFormEditor();
+  if (e.target === document.getElementById("submission-modal")) app.hideSubmission();
+};
+
+app.init();
+</script>
+</body>
+</html>

@@ -338,7 +338,9 @@ function RouteView({
     case "tags":
       return <TagsScreen />;
     case "plugins":
-      return second ? <PluginAdminScreen slug={second} /> : <PluginsScreen />;
+      return second
+        ? <PluginAdminScreen slug={second} subPath={segments.slice(2).join("/")} />
+        : <PluginsScreen />;
     case "appearance":
       return <AppearanceScreen />;
     case "settings":

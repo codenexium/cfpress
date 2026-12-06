@@ -301,6 +301,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
     requireStepUp(c);
     const contentType = c.req.header("content-type") ?? "";
     let manifest: unknown;
+    let files: Record<string, Uint8Array> | null = null;
     const licenseKey = c.req.query("licenseKey") ?? "";
     if (contentType.includes("application/zip")) {
       const buffer = new Uint8Array(await c.req.arrayBuffer());
@@ -309,7 +310,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       // bomb cannot exhaust Worker memory inside unzipSync.
       let expandedSize = 0;
       let oversized = false;
-      const files = unzipSync(buffer, {
+      files = unzipSync(buffer, {
         filter: (info) => {
           if (info.originalSize > 15 * 1024 * 1024) {
             oversized = true;
@@ -336,12 +337,33 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       manifest = body.manifest ?? body;
     }
     const result = await installPlugin(c.env, manifest, { licenseKey, source: "upload" });
+    const slug = result.slug;
+
+    // Store plugin assets in KV for plug-and-play serving.
+    // Files under an `admin/` directory are served as plugin admin UI.
+    // All other files are served as plugin static assets.
+    if (files) {
+      const promises: Array<Promise<void>> = [];
+      for (const [name, data] of Object.entries(files)) {
+        if (name.endsWith("cfpress-plugin.json")) continue;
+        const normalized = name.replace(/^\/+/, "");
+        if (normalized.startsWith("admin/")) {
+          const key = `plugin-admin:${slug}/${normalized.replace(/^admin\//, "")}`;
+          promises.push(c.env.KV.put(key, data as unknown as ArrayBuffer));
+        } else {
+          const key = `plugin-asset:${slug}/${normalized}`;
+          promises.push(c.env.KV.put(key, data as unknown as ArrayBuffer));
+        }
+      }
+      await Promise.all(promises);
+    }
+
     await logActivity(c.env, {
       actorId: c.get("user")?.id ?? null,
       actorEmail: c.get("user")?.email ?? "system",
       action: "plugin.upload",
       entityType: "plugin",
-      entityId: result.slug,
+      entityId: slug,
       ip: requestIp(c),
     });
     return ok(c, result, 201);
@@ -416,6 +438,52 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
     const prefix = `/api/plugins/${c.req.param("slug")}`;
     const path = url.pathname.slice(prefix.length) || "/";
     return executeEndpoint(c, c.req.param("slug"), path);
+  });
+
+  // Serve plugin admin HTML (iframe admin UI) from KV: plugin-admin:<slug>:<path>
+  app.get("/_cfpress/plugin-admin/:slug/*", async (c) => {
+    const slug = c.req.param("slug");
+    const plugin = await getActivePlugin(c.env, slug);
+    if (!plugin) throw new AppError(404, "plugin_not_found", "Plugin not found or disabled");
+    const url = new URL(c.req.url);
+    const prefix = `/_cfpress/plugin-admin/${slug}`;
+    const assetPath = url.pathname.slice(prefix.length) || "/index.html";
+    const key = `plugin-admin:${slug}${assetPath}`;
+    const value = await c.env.KV.get(key, "arrayBuffer");
+    if (!value) throw new AppError(404, "asset_not_found", "Plugin admin asset not found");
+    const contentType = assetPath.endsWith(".css") ? "text/css"
+      : assetPath.endsWith(".js") ? "application/javascript"
+      : assetPath.endsWith(".html") ? "text/html"
+      : assetPath.endsWith(".json") ? "application/json"
+      : "application/octet-stream";
+    return new Response(value as unknown as BodyInit, {
+      status: 200,
+      headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=31536000, immutable" },
+    });
+  });
+
+  // Serve plugin static assets (CSS, JS, images) from KV: plugin-asset:<slug>:<path>
+  app.get("/_cfpress/plugin-assets/:slug/*", async (c) => {
+    const slug = c.req.param("slug");
+    const plugin = await getActivePlugin(c.env, slug);
+    if (!plugin) throw new AppError(404, "plugin_not_found", "Plugin not found or disabled");
+    const url = new URL(c.req.url);
+    const prefix = `/_cfpress/plugin-assets/${slug}`;
+    const assetPath = url.pathname.slice(prefix.length) || "/";
+    const key = `plugin-asset:${slug}${assetPath}`;
+    const value = await c.env.KV.get(key, "arrayBuffer");
+    if (!value) throw new AppError(404, "asset_not_found", "Plugin asset not found");
+    const contentType = assetPath.endsWith(".css") ? "text/css"
+      : assetPath.endsWith(".js") ? "application/javascript"
+      : assetPath.endsWith(".png") ? "image/png"
+      : assetPath.endsWith(".jpg") || assetPath.endsWith(".jpeg") ? "image/jpeg"
+      : assetPath.endsWith(".svg") ? "image/svg+xml"
+      : assetPath.endsWith(".woff2") ? "font/woff2"
+      : "application/octet-stream";
+    return new Response(value as unknown as BodyInit, {
+      status: 200,
+      headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=31536000, immutable" },
+    });
   });
 
   app.get("/api/admin/plugins/:slug/admin-view", async (c) => {

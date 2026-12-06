@@ -1,0 +1,93 @@
+{
+  "slug": "contact-forms",
+  "name": "Contact Forms",
+  "version": "1.0.0",
+  "author": "CFPress",
+  "description": "Build contact forms, embed with {{plugin:contact-form/contact-form}}, manage submissions with email notifications and webhooks.",
+  "icon": "mail",
+  "licenseKey": "",
+  "sidebarMenu": [
+    { "label": "Forms", "icon": "mail", "route": "/forms" },
+    { "label": "Submissions", "icon": "inbox", "route": "/submissions" },
+    { "label": "Settings", "icon": "settings", "route": "/settings" }
+  ],
+  "schemaSql": "-- Contact Forms plugin tables\nCREATE TABLE IF NOT EXISTS plg_contact_forms_forms (\n  id TEXT PRIMARY KEY,\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT DEFAULT '',\n  settings TEXT NOT NULL DEFAULT '{}',\n  created_at INTEGER NOT NULL,\n  updated_at INTEGER NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS plg_contact_forms_submissions (\n  id TEXT PRIMARY KEY,\n  form_id TEXT NOT NULL,\n  reference_id TEXT NOT NULL UNIQUE,\n  submitter_name TEXT NOT NULL DEFAULT '',\n  submitter_email TEXT NOT NULL DEFAULT '',\n  values TEXT NOT NULL DEFAULT '{}',\n  ip TEXT NOT NULL DEFAULT '',\n  user_agent TEXT NOT NULL DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'new',\n  created_at INTEGER NOT NULL\n);\n\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_form_id ON plg_contact_forms_submissions(form_id);\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_status ON plg_contact_forms_submissions(status);\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_created_at ON plg_contact_forms_submissions(created_at DESC);\n",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/submit",
+      "auth": "public",
+      "turnstile": false,
+      "handler": {
+        "type": "d1",
+        "operation": "insert",
+        "table": "plg_contact_forms_submissions",
+        "fields": ["form_id", "submitter_name", "submitter_email", "values", "ip", "user_agent"],
+        "values": {
+          "status": "new"
+        },
+        "limit": 50
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/forms",
+      "auth": "admin",
+      "turnstile": false,
+      "handler": {
+        "type": "d1",
+        "operation": "select",
+        "table": "plg_contact_forms_forms",
+        "columns": ["id", "slug", "name", "description", "settings", "created_at", "updated_at"],
+        "where": {},
+        "limit": 100,
+        "orderBy": "created_at DESC"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/submissions",
+      "auth": "admin",
+      "turnstile": false,
+      "handler": {
+        "type": "d1",
+        "operation": "select",
+        "table": "plg_contact_forms_submissions",
+        "columns": ["id", "form_id", "reference_id", "submitter_name", "submitter_email", "status", "created_at"],
+        "where": {},
+        "limit": 100,
+        "orderBy": "created_at DESC"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/submissions/:id",
+      "auth": "admin",
+      "turnstile": false,
+      "handler": {
+        "type": "d1",
+        "operation": "select",
+        "table": "plg_contact_forms_submissions",
+        "columns": ["id", "form_id", "reference_id", "submitter_name", "submitter_email", "values", "ip", "user_agent", "status", "created_at"],
+        "where": { "id": ":id" },
+        "limit": 1
+      }
+    }
+  ],
+  "shortcodes": [
+    {
+      "name": "contact-form",
+      "description": "Render a contact form by slug. Example: {{plugin:contact-form/contact-form}}",
+      "html": "<div class=\"cf-contact-form-wrapper\" id=\"cf-contact-form\" data-form-slug=\"contact\">\n  <div class=\"cf-contact-form-loading\">Loading form...</div>\n  <div class=\"cf-contact-form-content\" style=\"display:none\"></div>\n  <div class=\"cf-contact-form-success\" style=\"display:none\">\n    <div class=\"cf-contact-form-message\">Thank you! Your message has been sent.</div>\n  </div>\n  <div class=\"cf-contact-form-error\" style=\"display:none\">\n    <div class=\"cf-contact-form-message cf-contact-form-error-msg\">Failed to send. Please try again.</div>\n  </div>\n</div>\n<script src=\"/_cfpress/plugin-assets/contact-forms/form.js\" data-form-slug=\"contact\"></script>",
+      "css": ".cf-contact-form-wrapper{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;margin:0 auto;padding:1rem}.cf-contact-form-loading{color:var(--cf-muted);font-size:0.9rem}.cf-contact-form-content{margin-top:1rem}.cf-contact-form{display:flex;flex-direction:column;gap:0.75rem;background:var(--cf-surface);border:1px solid var(--cf-border);border-radius:0.75rem;padding:1.5rem}.cf-contact-form label{font-size:0.85rem;font-weight:600;color:var(--cf-slate);margin-bottom:0.25rem;display:block}.cf-contact-form input, .cf-contact-form textarea, .cf-contact-form select{width:100%;padding:0.6rem 0.8rem;border:1px solid var(--cf-border);border-radius:0.5rem;background:var(--cf-background);color:var(--cf-slate);font-size:0.9rem;box-sizing:border-box}.cf-contact-form input:focus, .cf-contact-form textarea:focus, .cf-contact-form select:focus{outline:none;border-color:var(--cf-primary)}.cf-contact-form button{background:var(--cf-primary);color:#fff;border:none;border-radius:0.5rem;padding:0.75rem 1.5rem;font-size:0.9rem;font-weight:600;cursor:pointer}.cf-contact-form button:hover{opacity:0.9}.cf-contact-form .cf-field-row{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media (max-width:640px){.cf-contact-form .cf-field-row{grid-template-columns:1fr}}.cf-contact-form-message{padding:1rem;background:var(--cf-success);color:#fff;border-radius:0.5rem;margin-top:1rem}.cf-contact-form-error-msg{background:var(--cf-danger);color:#fff}",
+      "js": ""
+    }
+  ],
+  "adminView": {
+    "type": "iframe",
+    "url": "/_cfpress/plugin-admin/contact-forms/index.html",
+    "height": 720
+  },
+  "aiInstructions": "A contact form plugin with form builder, submission inbox, email notifications, and webhook support.",
+  "settings": {}
+}
