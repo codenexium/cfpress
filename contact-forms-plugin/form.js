@@ -136,14 +136,14 @@
 
   function loadForm() {
     showLoading();
-    fetch(API_BASE + "/forms", {
+    fetch(API_BASE + "/forms/" + encodeURIComponent(formSlug), {
       headers: { "Content-Type": "application/json" }
     }).then(function(res) {
-      if (!res.ok) throw new Error("Failed to load forms");
+      if (!res.ok) throw new Error("Failed to load form");
       return res.json();
     }).then(function(data) {
       var forms = data.rows || data || [];
-      var form = forms.find(function(f) { return f.slug === formSlug; }) || forms[0];
+      var form = forms[0];
       if (form) {
         renderForm(form);
       } else {

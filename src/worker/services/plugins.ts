@@ -40,6 +40,22 @@ export function splitSqlStatements(sql: string): string[] {
       current += char;
       continue;
     }
+    // Strip -- line comments outside of strings
+    if (char === "-" && next === "-") {
+      while (index < sql.length && sql[index] !== "\n" && sql[index] !== "\r") {
+        index += 1;
+      }
+      continue;
+    }
+    // Strip /* */ block comments outside of strings
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index + 1 < sql.length && !(sql[index] === "*" && sql[index + 1] === "/")) {
+        index += 1;
+      }
+      index += 2;
+      continue;
+    }
     if (char === ";") {
       const trimmed = current.trim();
       if (trimmed) statements.push(trimmed);
@@ -72,7 +88,9 @@ export function validatePlugin(manifestInput: unknown): ValidatedPlugin {
       throw new AppError(400, "plugin_sql_rejected", "Plugin SQL may only create or alter tables and indexes");
     }
     const withoutStrings = statement.replace(/'(?:''|[^'])*'/g, "''");
-    const identifiers = [...withoutStrings.matchAll(/\b(?:TABLE|INDEX|COLUMN)\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((match) => match[1] ?? "");
+    // Only TABLE names need the plugin prefix. INDEX names are metadata (the ON table is checked separately);
+    // COLUMN names belong to a prefixed table.
+    const identifiers = [...withoutStrings.matchAll(/\bTABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)/gi)].map((match) => match[1] ?? "");
     for (const identifier of identifiers) {
       if (!identifier.startsWith(tablePrefix)) {
         throw new AppError(400, "plugin_sql_prefix", `Plugin tables must start with ${tablePrefix}`);

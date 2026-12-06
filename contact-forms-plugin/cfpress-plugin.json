@@ -46,6 +46,20 @@
     },
     {
       "method": "GET",
+      "path": "/forms/:slug",
+      "auth": "public",
+      "turnstile": false,
+      "handler": {
+        "type": "d1",
+        "operation": "select",
+        "table": "plg_contact_forms_forms",
+        "columns": ["id", "slug", "name", "description", "settings"],
+        "where": { "slug": ":slug" },
+        "limit": 1
+      }
+    },
+    {
+      "method": "GET",
       "path": "/submissions",
       "auth": "admin",
       "turnstile": false,
