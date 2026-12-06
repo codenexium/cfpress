@@ -10,6 +10,14 @@ import {
   MAX_PAGE_BYTES,
   MAX_PLUGIN_BYTES,
 } from "./constants";
+import {
+  COLLECTION_ASPECT_RATIOS,
+  COLLECTION_CAPTIONS,
+  COLLECTION_HOVERS,
+  COLLECTION_IMAGE_ACTIONS,
+  COLLECTION_IMAGE_FITS,
+  COLLECTION_LAYOUTS,
+} from "./collection";
 
 const slug = z
   .string()
@@ -209,11 +217,51 @@ export const taxonomyInputSchema = z.object({
   description: z.string().max(1000).default(""),
 });
 
+/**
+ * Visual configuration shared by galleries and the blog post list. Values are
+ * clamped here so the renderer can treat them as trusted CSS inputs.
+ */
+export const collectionStyleSchema = z.object({
+  layout: z.enum(COLLECTION_LAYOUTS).default("grid"),
+  columns: z.coerce.number().int().min(1).max(6).default(3),
+  gap: z.string().max(24).default("1rem"),
+  aspectRatio: z.enum(COLLECTION_ASPECT_RATIOS).default("4/3"),
+  imageFit: z.enum(COLLECTION_IMAGE_FITS).default("cover"),
+  radius: z.string().max(24).default(""),
+  captions: z.enum(COLLECTION_CAPTIONS).default("below"),
+  hover: z.enum(COLLECTION_HOVERS).default("zoom"),
+  imageAction: z.enum(COLLECTION_IMAGE_ACTIONS).default("lightbox"),
+  customCss: z.string().max(20_000).default(""),
+  aiPrompt: z.string().max(2_000).default(""),
+});
+
+export const gallerySettingsSchema = collectionStyleSchema;
+
+export const blogListSettingsSchema = collectionStyleSchema.extend({
+  heading: z.string().max(120).default("Latest articles"),
+  showHeading: z.boolean().default(true),
+  limit: z.coerce.number().int().min(1).max(24).default(6),
+  showImage: z.boolean().default(true),
+  showExcerpt: z.boolean().default(true),
+  showDate: z.boolean().default(true),
+  showCategory: z.boolean().default(false),
+  showReadMore: z.boolean().default(true),
+  emptyText: z.string().max(200).default("No published posts yet."),
+});
+
+export const collectionStyleRequestSchema = z.object({
+  target: z.enum(["gallery", "blog-list"]),
+  prompt: z.string().min(2).max(2_000),
+  settings: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const galleryInputSchema = z.object({
   name: z.string().min(1).max(160),
   slug,
   description: z.string().max(2000).default(""),
-  layout: z.enum(["grid", "masonry", "carousel", "list"]).default("grid"),
+  // Kept for older API clients; `settings.layout` wins when both are present.
+  layout: z.enum(COLLECTION_LAYOUTS).optional(),
+  settings: collectionStyleSchema.partial().optional(),
   items: z
     .array(
       z.object({
@@ -469,6 +517,8 @@ export type PageInput = z.infer<typeof pageInputSchema>;
 export type ComponentInput = z.infer<typeof componentInputSchema>;
 export type BlogPostInput = z.infer<typeof blogPostInputSchema>;
 export type GalleryInput = z.infer<typeof galleryInputSchema>;
+export type GallerySettingsInput = z.infer<typeof gallerySettingsSchema>;
+export type BlogListSettingsInput = z.infer<typeof blogListSettingsSchema>;
 export type MediaUploadInput = z.infer<typeof mediaUploadSchema>;
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 export type BusinessProfile = z.infer<typeof businessProfileSchema>;

@@ -24,5 +24,9 @@ export const migrations: readonly Migration[] = [
   {
     "name": "0005_admin_hardening",
     "sql": "-- Admin hardening: bind API keys to the owner who created them and allow\n-- optional expiry. Keys never inherit the identity of \"the oldest user\".\n\nALTER TABLE api_keys ADD COLUMN user_id TEXT;\nALTER TABLE api_keys ADD COLUMN created_by TEXT;\nALTER TABLE api_keys ADD COLUMN expires_at INTEGER;\n\nUPDATE api_keys\nSET user_id = (\n  SELECT id FROM users\n  WHERE role = 'owner' AND status = 'active'\n  ORDER BY created_at ASC LIMIT 1\n)\nWHERE user_id IS NULL;\n\nUPDATE api_keys SET created_by = user_id WHERE created_by IS NULL;\n\nCREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);\n"
+  },
+  {
+    "name": "0006_collection_design",
+    "sql": "-- Per-gallery design settings: layout, columns, gap, aspect ratio, captions,\n-- hover treatment, lightbox behaviour, custom CSS, and AI style metadata.\n-- Stored as a JSON document so new knobs can ship without another migration.\n\nALTER TABLE galleries ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';\n\n-- Blog list design lives in the settings table; seed it so the admin form has a\n-- stable key to read and write. Defaults are applied by the schema when empty.\nINSERT INTO settings (key, value, updated_at) VALUES ('blog_list', '{}', 0)\nON CONFLICT(key) DO NOTHING;\n"
   }
 ];

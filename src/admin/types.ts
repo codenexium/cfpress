@@ -1,3 +1,7 @@
+import type { BlogListSettings, CollectionLayout, GallerySettings } from "../shared/collection";
+
+export type { BlogListSettings, GallerySettings, CollectionLayout };
+
 export type Tone = "neutral" | "success" | "danger" | "warning" | "info";
 
 export interface ApiFailurePayload {
@@ -131,7 +135,8 @@ export interface GalleryView {
   slug: string;
   name: string;
   description: string;
-  layout: "grid" | "masonry" | "carousel" | "list";
+  layout: CollectionLayout;
+  settings: GallerySettings;
   items: GalleryItemView[];
   createdAt: string | null;
   updatedAt: string | null;

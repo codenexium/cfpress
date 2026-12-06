@@ -64,6 +64,14 @@ export function adminAccessRule(method: string, pathname: string): AdminAccessRu
     return { kind: "scope", scope: "ai:generate" };
   }
 
+  if (pathname === "/api/admin/style/ai") {
+    return { kind: "scope", scope: "ai:generate" };
+  }
+
+  if (pathname.startsWith("/api/admin/blog-list")) {
+    return { kind: "scope", scope: write ? "content:write" : "content:read" };
+  }
+
   if (pathname === "/api/admin/tag-reference") {
     return { kind: "scope", scope: "content:read" };
   }

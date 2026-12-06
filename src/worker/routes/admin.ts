@@ -22,6 +22,9 @@ import {
   emailChangeRequestSchema,
   emailConfigSchema,
   galleryInputSchema,
+  blogListSettingsSchema,
+  collectionStyleRequestSchema,
+  collectionStyleSchema,
   imageProviderSettingsSchema,
   pageInputSchema,
   paginationSchema,
@@ -48,6 +51,7 @@ import {
   createPostPreview,
 } from "../services/preview";
 import {
+  dryRunRenderBlogList,
   dryRunRenderComponent,
   dryRunRenderGallery,
   dryRunRenderPage,
@@ -76,6 +80,8 @@ import {
 import { recoveryMetadata, replaceRecoveryCodes, remainingRecoveryCodes } from "../services/challenges";
 import { sendTestEmail } from "../services/email";
 import { encryptSecret } from "../lib/crypto";
+import { parseGallerySettings } from "../services/collection-style";
+import { generateCollectionDesign } from "../services/collection-design";
 
 function nowIso(value: number | null): string | null {
   return value ? new Date(value).toISOString() : null;
@@ -160,6 +166,7 @@ function galleryView(row: GalleryRow, items: GalleryItemRow[]): Record<string, u
     name: row.name,
     description: row.description,
     layout: row.layout,
+    settings: parseGallerySettings(row),
     items: items.map((item) => ({
       id: item.id,
       mediaId: item.media_id,
@@ -890,15 +897,26 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   app.post("/api/admin/galleries/:id/dry-run", async (c) => {
     const row = await first<GalleryRow>(c.env.DB, "SELECT * FROM galleries WHERE id = ?", c.req.param("id"));
     if (!row) throw new AppError(404, "not_found", "Gallery not found");
-    const result = await dryRunRenderGallery(c.env, row, { origin: new URL(c.req.url).origin });
+    const body = await c.req.json().catch(() => ({}));
+    const override = body && typeof body === "object" && body.settings
+      ? collectionStyleSchema.parse({ ...parseGallerySettings(row), ...body.settings })
+      : undefined;
+    const result = await dryRunRenderGallery(c.env, row, {
+      origin: new URL(c.req.url).origin,
+      ...(override ? { settings: override } : {}),
+    });
     return ok(c, result);
   });
 
   app.post("/api/admin/galleries", async (c) => {
     const input = galleryInputSchema.parse(await c.req.json());
+    const settings = collectionStyleSchema.parse({
+      ...(input.settings ?? {}),
+      ...(input.layout && !input.settings?.layout ? { layout: input.layout } : {}),
+    });
     const id = randomId("gal");
     try {
-      await run(c.env.DB, "INSERT INTO galleries (id, slug, name, description, layout, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id, input.slug, input.name, input.description, input.layout, now(), now());
+      await run(c.env.DB, "INSERT INTO galleries (id, slug, name, description, layout, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id, input.slug, input.name, input.description, settings.layout, JSON.stringify(settings), now(), now());
     } catch (error) {
       if (error instanceof Error && error.message.includes("UNIQUE")) throw new AppError(409, "slug_conflict", "That gallery slug already exists");
       throw error;
@@ -910,7 +928,11 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   app.put("/api/admin/galleries/:id", async (c) => {
     const input = galleryInputSchema.parse(await c.req.json());
     const id = c.req.param("id");
-    await run(c.env.DB, "UPDATE galleries SET slug = ?, name = ?, description = ?, layout = ?, updated_at = ? WHERE id = ?", input.slug, input.name, input.description, input.layout, now(), id);
+    const settings = collectionStyleSchema.parse({
+      ...(input.settings ?? {}),
+      ...(input.layout && !input.settings?.layout ? { layout: input.layout } : {}),
+    });
+    await run(c.env.DB, "UPDATE galleries SET slug = ?, name = ?, description = ?, layout = ?, settings = ?, updated_at = ? WHERE id = ?", input.slug, input.name, input.description, settings.layout, JSON.stringify(settings), now(), id);
     await replaceGalleryItems(c.env, id, input.items);
     return ok(c, { updated: true });
   });
@@ -920,6 +942,42 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     await run(c.env.DB, "DELETE FROM gallery_items WHERE gallery_id = ?", id);
     await run(c.env.DB, "DELETE FROM galleries WHERE id = ?", id);
     return ok(c, { deleted: true });
+  });
+
+  // Blog list design (the {{blog-list}} shortcode and the /blog index)
+  app.get("/api/admin/blog-list", async (c) => {
+    const settings = blogListSettingsSchema.parse(await getSetting<unknown>(c.env, "blog_list", {}));
+    return ok(c, { settings });
+  });
+
+  app.put("/api/admin/blog-list", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const incoming = body && typeof body === "object" && body.settings ? body.settings : body;
+    const current = blogListSettingsSchema.parse(await getSetting<unknown>(c.env, "blog_list", {}));
+    const settings = blogListSettingsSchema.parse({ ...current, ...(incoming ?? {}) });
+    await setSetting(c.env, "blog_list", settings);
+    return ok(c, { settings });
+  });
+
+  app.post("/api/admin/blog-list/preview", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const current = blogListSettingsSchema.parse(await getSetting<unknown>(c.env, "blog_list", {}));
+    const incoming = body && typeof body === "object" && body.settings ? body.settings : body;
+    const settings = incoming
+      ? blogListSettingsSchema.parse({ ...current, ...incoming })
+      : undefined;
+    const result = await dryRunRenderBlogList(c.env, {
+      origin: new URL(c.req.url).origin,
+      ...(settings ? { settings } : {}),
+    });
+    return ok(c, result);
+  });
+
+  // AI design generation for galleries and the blog list
+  app.post("/api/admin/style/ai", async (c) => {
+    const input = collectionStyleRequestSchema.parse(await c.req.json());
+    const result = await generateCollectionDesign(c.env, input);
+    return ok(c, result);
   });
 
   // Appearance and tokens

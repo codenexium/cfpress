@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, Plus, RefreshCw, Save, Sparkles, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { AiGenerationResult, Paged, PostView, TaxonomyView } from "../types";
+import type { AiGenerationResult, BlogListSettings, Paged, PostView, TaxonomyView } from "../types";
+import { CollectionDesign } from "../CollectionDesign";
 import { useAsync, useDebounced } from "../hooks";
 import { useRouter } from "../router";
 import { slugify, truncate } from "../utils";
@@ -127,7 +128,37 @@ export function BlogsScreen({ id }: { id?: string }) {
 
 function BlogList() {
   const { navigate } = useRouter();
+  const { notify } = useToast();
   const [tab, setTab] = useState<BlogTab>("posts");
+  const [listDesignOpen, setListDesignOpen] = useState(false);
+  const [blogListSettingsState, setBlogListSettingsState] = useState<BlogListSettings | null>(null);
+  const [listDesignBusy, setListDesignBusy] = useState(false);
+
+  async function loadListDesign() {
+    try {
+      const settings = await api<{ settings: BlogListSettings }>("/api/admin/blog-list");
+      setBlogListSettingsState(settings.settings);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    }
+  }
+
+  async function saveListDesign() {
+    if (!blogListSettingsState) return;
+    setListDesignBusy(true);
+    try {
+      await api("/api/admin/blog-list", {
+        method: "PUT",
+        body: { settings: blogListSettingsState },
+      });
+      notify("Blog list design saved", "success");
+      setListDesignOpen(false);
+    } catch (cause) {
+      notify(errorMessage(cause), "danger");
+    } finally {
+      setListDesignBusy(false);
+    }
+  }
 
   return (
     <>
@@ -135,9 +166,14 @@ function BlogList() {
         title="Blogs"
         subtitle="Posts, categories, and tags with edge-rendered index and RSS."
         actions={
-          <Button variant="primary" icon={<Plus size={15} />} onClick={() => navigate("/admin/blogs/new")}>
-            New post
-          </Button>
+          <>
+            <Button variant="primary" icon={<Plus size={15} />} onClick={() => navigate("/admin/blogs/new")}>
+              New post
+            </Button>
+            <Button variant="subtle" icon={<Wand2 size={15} />} onClick={() => void loadListDesign()} disabled={listDesignBusy}>
+              {listDesignBusy ? "Loading…" : "List design"}
+            </Button>
+          </>
         }
       />
       <Tabs
@@ -152,6 +188,28 @@ function BlogList() {
       {tab === "posts" ? <PostsTable /> : null}
       {tab === "categories" ? <TaxonomyManager kind="categories" /> : null}
       {tab === "tags" ? <TaxonomyManager kind="tags" /> : null}
+
+      <Modal
+        open={listDesignOpen}
+        title="Blog list design"
+        onClose={() => setListDesignOpen(false)}
+        footer={
+          <>
+            <Button onClick={() => setListDesignOpen(false)}>Close</Button>
+            <Button variant="primary" onClick={() => void saveListDesign()} disabled={listDesignBusy}>
+              {listDesignBusy ? "Saving…" : "Save design"}
+            </Button>
+          </>
+        }
+      >
+        {blogListSettingsState ? (
+          <CollectionDesign
+            target="blog-list"
+            value={blogListSettingsState}
+            onChange={(settings) => setBlogListSettingsState(settings as BlogListSettings)}
+          />
+        ) : null}
+      </Modal>
     </>
   );
 }

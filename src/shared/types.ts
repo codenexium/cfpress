@@ -122,6 +122,7 @@ export interface GalleryRow {
   name: string;
   description: string;
   layout: string;
+  settings: string;
   created_at: number;
   updated_at: number;
 }

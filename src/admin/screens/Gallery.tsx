@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Plus, RefreshCw, Save, Trash2, Wand2, Bug } from "lucide-react";
 import { api, errorMessage } from "../api";
-import type { GalleryView, MediaView, Paged } from "../types";
+import type { GallerySettings, GalleryView, MediaView, Paged } from "../types";
+import { DEFAULT_GALLERY_SETTINGS } from "../../shared/collection";
+import { CollectionDesign } from "../CollectionDesign";
 import { useAsync } from "../hooks";
 import { useRouter } from "../router";
 import { slugify, truncate } from "../utils";
@@ -15,7 +17,6 @@ import {
   IconButton,
   Modal,
   PageHeader,
-  Select,
   Spinner,
   TextArea,
   TextInput,
@@ -28,13 +29,21 @@ interface GalleryDraft {
   name: string;
   slug: string;
   description: string;
-  layout: "grid" | "masonry" | "carousel" | "list";
+  settings: GallerySettings;
   items: Array<{ mediaId: string; caption: string; sortOrder: number }>;
   updatedAt: string | null;
 }
 
 function blank(): GalleryDraft {
-  return { id: null, name: "", slug: "", description: "", layout: "grid", items: [], updatedAt: null };
+  return {
+    id: null,
+    name: "",
+    slug: "",
+    description: "",
+    settings: { ...DEFAULT_GALLERY_SETTINGS },
+    items: [],
+    updatedAt: null,
+  };
 }
 
 function fromView(gallery: GalleryView): GalleryDraft {
@@ -43,7 +52,7 @@ function fromView(gallery: GalleryView): GalleryDraft {
     name: gallery.name,
     slug: gallery.slug,
     description: gallery.description,
-    layout: gallery.layout,
+    settings: { ...DEFAULT_GALLERY_SETTINGS, ...(gallery.settings ?? {}) },
     items: gallery.items.map((item, index) => ({
       mediaId: item.mediaId,
       caption: item.caption,
@@ -247,7 +256,8 @@ function GalleryEditor({ id }: { id: string }) {
         name: draft.name,
         slug: draft.slug,
         description: draft.description,
-        layout: draft.layout,
+        layout: draft.settings.layout,
+        settings: draft.settings,
         items: draft.items.map((item, index) => ({ ...item, sortOrder: index })),
       };
       if (isNew) {
@@ -279,7 +289,7 @@ function GalleryEditor({ id }: { id: string }) {
   async function dryRun() {
     setBusy(true);
     try {
-      const result = await api<{ html: string | null; warnings: string[]; errors: string[] }>(`/api/admin/galleries/${id}/dry-run`, { method: "POST" });
+      const result = await api<{ html: string | null; warnings: string[]; errors: string[] }>(`/api/admin/galleries/${id}/dry-run`, { method: "POST", body: { settings: draft.settings } });
       setDryRunHtml(result.html ?? null);
       setDryRunErrors([...(result.warnings ?? []), ...(result.errors ?? [])]);
     } catch (cause) {
@@ -328,18 +338,13 @@ function GalleryEditor({ id }: { id: string }) {
             <Field label="Description">
               <TextArea value={draft.description} onChange={(event) => update("description", event.target.value)} rows={2} />
             </Field>
-            <Field label="Layout">
-              <Select
-                value={draft.layout}
-                onChange={(event) => update("layout", event.target.value as GalleryDraft["layout"])}
-              >
-                <option value="grid">Grid</option>
-                <option value="masonry">Masonry</option>
-                <option value="carousel">Carousel</option>
-                <option value="list">List</option>
-              </Select>
-            </Field>
           </Card>
+
+          <CollectionDesign
+            target="gallery"
+            value={draft.settings}
+            onChange={(settings) => update("settings", settings)}
+          />
 
           <Card
             title={`Items (${draft.items.length})`}

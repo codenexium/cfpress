@@ -13,6 +13,8 @@ import { designTokens, getAppearance, getBusinessProfile, siteName, siteTagline,
 import { escapeAttribute, escapeHtml, sha256Hex } from "../lib/crypto";
 import { generatePageCss } from "../lib/css";
 import { stripActiveContent } from "../lib/html";
+import type { BlogListSettings, GallerySettings } from "../../shared/collection";
+import { blogListSettings, collectionCss, parseGallerySettings } from "./collection-style";
 
 export class RenderError extends Error {
   constructor(message: string) {
@@ -108,11 +110,27 @@ async function loadPluginViews(env: Env): Promise<PluginManifestView[]> {
   return plugins;
 }
 
-async function renderGallery(env: Env, slug: string): Promise<string> {
-  const gallery = await first<GalleryRow>(env.DB, "SELECT * FROM galleries WHERE slug = ?", slug);
+function galleryHref(
+  settings: GallerySettings,
+  slug: string,
+  index: number,
+  mediaSlug: string,
+): string {
+  if (settings.imageAction === "lightbox") return `#cf-lb-${slug}-${index}`;
+  if (settings.imageAction === "file") return `/media/${encodeURIComponent(mediaSlug)}.webp`;
+  return "";
+}
+
+async function renderGallery(
+  state: RenderState,
+  slug: string,
+  override?: GallerySettings,
+): Promise<string> {
+  const gallery = await first<GalleryRow>(state.env.DB, "SELECT * FROM galleries WHERE slug = ?", slug);
   if (!gallery) return "";
+  const settings = override ?? parseGallerySettings(gallery);
   const rows = await all<GalleryItemRow & MediaRow>(
-    env.DB,
+    state.env.DB,
     `SELECT gi.*, m.slug AS media_slug, m.alt_text, m.width, m.height
      FROM gallery_items gi
      JOIN media m ON m.id = gi.media_id
@@ -120,15 +138,31 @@ async function renderGallery(env: Env, slug: string): Promise<string> {
      ORDER BY gi.sort_order ASC, gi.created_at ASC`,
     gallery.id,
   );
-  const figures = rows
-    .map((item) => {
-      const mediaSlug = (item as unknown as { media_slug: string }).media_slug;
-      const alt = item.alt_text || "";
-      const caption = item.caption ? `<figcaption>${escapeHtml(item.caption)}</figcaption>` : "";
-      return `<figure><img src="/media/${encodeURIComponent(mediaSlug)}.webp" alt="${escapeAttribute(alt)}" width="${item.width}" height="${item.height}" loading="lazy" decoding="async">${caption}</figure>`;
-    })
-    .join("");
-  return `<div class="cf-gallery" data-gallery="${escapeAttribute(gallery.slug)}">${figures}</div>`;
+
+  const root = `.cf-gallery[data-gallery="${escapeAttribute(gallery.slug)}"]`;
+  state.css.push(collectionCss(root, settings));
+
+  const figures: string[] = [];
+  const lightboxes: string[] = [];
+  rows.forEach((item, index) => {
+    const mediaSlug = (item as unknown as { media_slug: string }).media_slug;
+    const alt = item.alt_text || gallery.name;
+    const caption = item.caption ? escapeHtml(item.caption) : "";
+    const href = galleryHref(settings, gallery.slug, index, mediaSlug);
+    const image = `<img src="/media/${encodeURIComponent(mediaSlug)}.webp" alt="${escapeAttribute(alt)}" width="${item.width}" height="${item.height}" loading="lazy" decoding="async">`;
+    const frame = href
+      ? `<a class="cf-frame" href="${escapeAttribute(href)}"${settings.imageAction === "file" ? ' target="_blank" rel="noopener"' : ""}>${image}</a>`
+      : `<div class="cf-frame">${image}</div>`;
+    const figcaption = caption ? `<figcaption class="cf-caption">${caption}</figcaption>` : "";
+    figures.push(`<figure class="cf-item">${frame}${figcaption}</figure>`);
+    if (settings.imageAction === "lightbox") {
+      lightboxes.push(
+        `<div class="cf-lb" id="cf-lb-${escapeAttribute(gallery.slug)}-${index}" role="dialog" aria-modal="true" aria-label="${escapeAttribute(caption || alt)}"><a class="cf-lb-close" href="#!" aria-label="Close">&times;</a><img src="/media/${encodeURIComponent(mediaSlug)}.webp" alt="${escapeAttribute(alt)}" loading="lazy">${caption ? `<span class="cf-lb-caption">${caption}</span>` : ""}</div>`,
+      );
+    }
+  });
+
+  return `<div class="cf-gallery cf-layout-${settings.layout}" data-gallery="${escapeAttribute(gallery.slug)}" data-layout="${settings.layout}" data-columns="${settings.columns}"><div class="cf-collection">${figures.join("")}</div>${lightboxes.join("")}</div>`;
 }
 
 async function renderMedia(env: Env, slug: string): Promise<string> {
@@ -137,27 +171,84 @@ async function renderMedia(env: Env, slug: string): Promise<string> {
   return `<img src="/media/${encodeURIComponent(media.slug)}.webp" alt="${escapeAttribute(media.alt_text)}" width="${media.width}" height="${media.height}" loading="lazy" decoding="async">`;
 }
 
-async function renderBlogListEmbed(env: Env, origin: string, preview = false): Promise<string> {
-  const state = await stateFor(env, origin, false, preview);
-  const posts = await all<BlogPostRow & { cover_slug: string | null }>(
-    env.DB,
-    `SELECT p.*, m.slug AS cover_slug
+type BlogCardPost = BlogPostRow & {
+  cover_slug?: string | null;
+  category_name?: string | null;
+  category_slug?: string | null;
+};
+
+function blogCard(post: BlogCardPost, settings: BlogListSettings, headingLevel: 2 | 3): string {
+  const image =
+    settings.showImage && post.cover_slug
+      ? `<a class="cf-frame" href="${escapeAttribute(post.path)}"><img src="/media/${encodeURIComponent(post.cover_slug)}.webp" alt="" width="720" height="420" loading="lazy" decoding="async"></a>`
+      : "";
+  const metaParts: string[] = [];
+  if (settings.showCategory && post.category_name) {
+    metaParts.push(escapeHtml(post.category_name));
+  }
+  if (settings.showDate) {
+    metaParts.push(
+      escapeHtml(
+        new Date(post.published_at ?? post.created_at).toLocaleDateString("en-US", {
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        }),
+      ),
+    );
+  }
+  const meta = metaParts.length ? `<p class="cf-post-meta">${metaParts.join(" · ")}</p>` : "";
+  const excerpt =
+    settings.showExcerpt && post.excerpt ? `<p class="cf-post-excerpt">${escapeHtml(post.excerpt)}</p>` : "";
+  const readMore = settings.showReadMore
+    ? `<a class="cf-post-more" href="${escapeAttribute(post.path)}">Read article →</a>`
+    : "";
+  const heading = `<h${headingLevel} class="cf-post-title"><a href="${escapeAttribute(post.path)}">${escapeHtml(post.title)}</a></h${headingLevel}>`;
+  return `<article class="cf-item cf-post${image ? "" : " cf-no-image"}">${image}<div class="cf-post-body">${meta}${heading}${excerpt}${readMore}</div></article>`;
+}
+
+function blogCollectionCss(selector: string, settings: BlogListSettings): string {
+  return `${collectionCss(selector, settings)}${[
+    `${selector} .cf-collection-heading{font-size:clamp(1.5rem,4vw,2rem);margin:0 0 1.25rem}`,
+    `${selector} .cf-post{background:var(--cf-surface);border:1px solid var(--cf-border);border-radius:var(--cf-radius-item);overflow:hidden}`,
+    `${selector} .cf-post-body{display:flex;flex-direction:column;gap:.45rem;padding:1rem}`,
+    `${selector} .cf-post-meta{margin:0;font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--cf-muted)}`,
+    `${selector} .cf-post-title{margin:0;font-size:1.15rem;line-height:1.3}`,
+    `${selector} .cf-post-title a{color:var(--cf-slate);text-decoration:none}`,
+    `${selector} .cf-post-title a:hover{color:var(--cf-primary)}`,
+    `${selector} .cf-post-excerpt{margin:0;font-size:.9rem;color:var(--cf-muted)}`,
+    `${selector} .cf-post-more{font-size:.85rem;font-weight:600;color:var(--cf-primary);text-decoration:none;margin-top:.25rem}`,
+    `${selector} .cf-collection-empty{margin:0;color:var(--cf-muted)}`,
+  ]
+    .map((part) => `${part}\n`)
+    .join("")}`;
+}
+
+function blogListHeading(settings: BlogListSettings): string {
+  return settings.showHeading && settings.heading.trim()
+    ? `<h2 class="cf-collection-heading">${escapeHtml(settings.heading)}</h2>`
+    : "";
+}
+
+async function renderBlogListEmbed(state: RenderState, override?: BlogListSettings): Promise<string> {
+  const settings = override ?? (await blogListSettings(state.env));
+  const posts = await all<BlogCardPost>(
+    state.env.DB,
+    `SELECT p.*, m.slug AS cover_slug, c.name AS category_name, c.slug AS category_slug
      FROM blog_posts p
      LEFT JOIN media m ON m.id = p.cover_media_id
-     WHERE ${preview ? "1 = 1" : "p.status = 'published'"}
+     LEFT JOIN blog_categories c ON c.id = p.category_id
+     WHERE ${state.preview ? "1 = 1" : "p.status = 'published'"}
      ORDER BY p.published_at DESC, p.created_at DESC
-     LIMIT 6`,
+     LIMIT ${settings.limit}`,
   );
-  const cards = posts
-    .map((post) => {
-      const image = post.cover_slug
-        ? `<img src="/media/${encodeURIComponent(post.cover_slug)}.webp" alt="" width="720" height="420" loading="lazy">`
-        : "";
-      return `<article class="cf-card"><a href="${escapeAttribute(post.path)}">${image}<h3 style="margin-top:1rem;font-size:1.25rem">${escapeHtml(post.title)}</h3></a><p style="color:var(--cf-muted)">${escapeHtml(post.excerpt)}</p></article>`;
-    })
-    .join("");
-  state.css.push(`.cf-blog-list .cf-card{border:1px solid var(--cf-border);border-radius:var(--radius);padding:1rem;background:var(--cf-surface)}.cf-blog-list .cf-card a{color:var(--cf-primary);font-weight:600;text-decoration:none}.cf-blog-list .cf-card img{border-radius:var(--radius);width:100%;height:auto;object-fit:cover}`);
-  return `<div class="cf-blog-list" style="display:grid;gap:1rem"><h2 style="font-size:clamp(1.5rem,4vw,2rem);margin-bottom:1rem">Latest articles</h2><div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3">${cards || "<p>No published posts yet.</p>"}</div></div>`;
+  const selector = ".cf-blog-list";
+  state.css.push(blogCollectionCss(selector, settings));
+  const cards = posts.map((post) => blogCard(post, settings, 3)).join("");
+  const collection = cards
+    ? `<div class="cf-collection">${cards}</div>`
+    : `<p class="cf-collection-empty">${escapeHtml(settings.emptyText)}</p>`;
+  return `<section class="cf-blog-list cf-layout-${settings.layout}" data-layout="${settings.layout}" data-columns="${settings.columns}">${blogListHeading(settings)}${collection}</section>`;
 }
 
 async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origin: string; preview?: boolean }): Promise<string> {
@@ -231,13 +322,13 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         break;
       }
       case "gallery":
-        output += await renderGallery(state.env, tag.key);
+        output += await renderGallery(state, tag.key);
         break;
       case "media":
         output += await renderMedia(state.env, tag.key);
         break;
       case "blog-list":
-        output += await renderBlogListEmbed(state.env, state.origin, state.preview);
+        output += await renderBlogListEmbed(state);
         break;
       case "blog-post": {
         const post = await first<BlogPostRow>(
@@ -425,15 +516,15 @@ export async function dryRunRenderComponent(
 export async function dryRunRenderGallery(
   env: Env,
   gallery: Pick<GalleryRow, "slug">,
-  options: { origin: string },
+  options: { origin: string; settings?: GallerySettings },
 ): Promise<DryRunResult> {
   const errors: string[] = [];
   try {
-    const rendered = await renderGallery(env, gallery.slug);
-    const state = await stateFor(env, options.origin, true);
+    const state = await stateFor(env, options.origin, true, true);
+    const rendered = await renderGallery(state, gallery.slug, options.settings);
     const tokens = await designTokens(env);
     const appearance = await getAppearance(env);
-    const css = await generatePageCss(tokens, rendered, appearance.globalCss ?? "");
+    const css = await generatePageCss(tokens, rendered, [appearance.globalCss, ...state.css].join("\n"));
     const html = documentShell({
       title: "Gallery preview",
       description: "",
@@ -442,6 +533,36 @@ export async function dryRunRenderGallery(
       css,
       scripts: state.scripts,
       allowScripts: true,
+      noindex: true,
+    });
+    return { html, warnings: [], errors };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    errors.push(message);
+    return { html: null, warnings: [], errors };
+  }
+}
+
+export async function dryRunRenderBlogList(
+  env: Env,
+  options: { origin: string; settings?: BlogListSettings },
+): Promise<DryRunResult> {
+  const errors: string[] = [];
+  try {
+    const state = await stateFor(env, options.origin, true, true);
+    const rendered = await renderBlogListEmbed(state, options.settings);
+    const tokens = await designTokens(env);
+    const appearance = await getAppearance(env);
+    const css = await generatePageCss(tokens, rendered, [appearance.globalCss, ...state.css].join("\n"));
+    const html = documentShell({
+      title: "Blog list preview",
+      description: "",
+      canonical: `${options.origin}/blog`,
+      body: `<main class="cf-container" style="padding-block:4rem">${rendered}</main>`,
+      css,
+      scripts: state.scripts,
+      allowScripts: true,
+      noindex: true,
     });
     return { html, warnings: [], errors };
   } catch (error) {
@@ -572,15 +693,14 @@ export async function renderBlogIndex(
   const appearance = await getAppearance(env);
   const name = await siteName(env);
   const siteUrlValue = await siteUrl(env);
-  const cards = posts
-    .map((post) => {
-      const image = post.cover_slug
-        ? `<img src="/media/${encodeURIComponent(post.cover_slug)}.webp" alt="" width="720" height="420" loading="lazy">`
-        : "";
-      return `<article class="cf-card"><a href="${escapeAttribute(post.path)}">${image}<h2 style="margin-top:1rem;font-size:1.35rem">${escapeHtml(post.title)}</h2></a><p style="color:var(--cf-muted)">${escapeHtml(post.excerpt)}</p><a href="${escapeAttribute(post.path)}" style="color:var(--cf-primary);font-weight:600">Read article →</a></article>`;
-    })
-    .join("");
-  let body = `<main class="cf-container" style="padding-block:4rem"><h1 style="font-size:clamp(2rem,5vw,3.5rem)">${escapeHtml(options.tag ? `Tag: ${options.tag}` : options.category ? `Category: ${options.category}` : "Journal")}</h1><div class="grid gap-6 md:grid-cols-2 lg:grid-cols-3" style="margin-top:2rem">${cards || "<p>No published posts yet.</p>"}</div>${posts.length === perPage ? `<nav style="margin-top:2rem"><a class="cf-button" href="/blog/page/${page + 1}">Older posts</a></nav>` : ""}</main>`;
+  const settings = await blogListSettings(env);
+  const cards = posts.map((post) => blogCard(post, settings, 2)).join("");
+  const collection = cards
+    ? `<div class="cf-collection">${cards}</div>`
+    : `<p class="cf-collection-empty">${escapeHtml(settings.emptyText)}</p>`;
+  state.css.push(blogCollectionCss(".cf-blog-index", settings));
+  const heading = options.tag ? `Tag: ${options.tag}` : options.category ? `Category: ${options.category}` : "Journal";
+  let body = `<main class="cf-container" style="padding-block:4rem"><h1 style="font-size:clamp(2rem,5vw,3.5rem)">${escapeHtml(heading)}</h1><section class="cf-blog-index cf-layout-${settings.layout}" data-layout="${settings.layout}" data-columns="${settings.columns}" style="margin-top:2rem">${collection}</section>${posts.length === perPage ? `<nav style="margin-top:2rem"><a class="cf-button" href="/blog/page/${page + 1}">Older posts</a></nav>` : ""}</main>`;
 
   if (appearance.defaultHeaderComponent) {
     const component = state.components.get(appearance.defaultHeaderComponent);
