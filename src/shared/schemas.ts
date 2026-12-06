@@ -364,7 +364,7 @@ export const pluginShortcodeSchema = z.object({
 
 export const pluginEndpointSchema = z.object({
   method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("POST"),
-  path: z.string().regex(/^\/[a-z0-9/_-]*$/),
+  path: z.string().regex(/^\/[a-z0-9/_:-]*$/),
   auth: z.enum(["public", "admin"]).default("public"),
   turnstile: z.boolean().default(false),
   handler: z
@@ -456,7 +456,7 @@ export const pluginManifestSchema = z.object({
       }),
       z.object({
         type: z.literal("iframe"),
-        url: z.string().url().max(2048),
+        url: z.string().max(2048),
         height: z.coerce.number().int().min(200).max(4000).default(720),
       }),
     ])
