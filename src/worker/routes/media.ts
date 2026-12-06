@@ -10,6 +10,7 @@ import { requestIp } from "../services/auth";
 import { z } from "zod";
 import { getImageProviderConfig } from "../services/settings";
 import { storeImportedImage } from "../services/media-store";
+import { fetchOutbound } from "../lib/outbound";
 
 const IMAGE_PROVIDERS: Record<string, { base: string; keyParam: string }> = {
   unsplash: { base: "https://api.unsplash.com/search/photos", keyParam: "Authorization" },
@@ -110,12 +111,18 @@ async function providerSearch(
 }
 
 async function fetchImageBytes(imageUrl: string): Promise<{ bytes: Uint8Array; mime: string }> {
-  const response = await fetch(imageUrl, { redirect: "follow" });
+  const { response, bytes } = await fetchOutbound(imageUrl, {
+    maxBytes: MAX_MEDIA_BYTES,
+    timeoutMs: 15_000,
+    headers: { accept: "image/webp,image/png,image/jpeg,image/*" },
+  });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!bytes) throw new Error("The remote server returned an empty response");
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.startsWith("image/")) throw new Error("URL does not point to an image");
-  const arrayBuffer = await response.arrayBuffer();
-  return { bytes: new Uint8Array(arrayBuffer), mime: contentType };
+  const mime = sniffMime(bytes);
+  if (!mime) throw new Error("URL does not point to a valid WebP, PNG, or JPEG image");
+  return { bytes, mime };
 }
 
 function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mime: string } {

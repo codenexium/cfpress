@@ -163,6 +163,57 @@ describe("CFPress E2E integration", () => {
     expect(html).toContain("cf-test-list");
   });
 
+  it("D1 endpoint enforces the manifest write field allowlist", async () => {
+    const manifest = {
+      slug: "field-guard",
+      name: "Field Guard",
+      version: "1.0.0",
+      author: "Test",
+      description: "Enforces a write allowlist",
+      schemaSql:
+        "CREATE TABLE IF NOT EXISTS plg_field_guard_items (id INTEGER PRIMARY KEY, name TEXT, secret TEXT);",
+      endpoints: [
+        {
+          method: "POST",
+          path: "/create",
+          auth: "public",
+          handler: {
+            type: "d1",
+            operation: "insert",
+            table: "plg_field_guard_items",
+            fields: ["name"],
+          },
+        },
+      ],
+    };
+
+    const installRes = await SELF.fetch("http://localhost/api/admin/plugins/install", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ manifest }),
+    });
+    expect(installRes.status).toBe(201);
+
+    const createRes = await SELF.fetch("http://localhost/api/plugins/field-guard/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Alice", secret: "should-not-be-written" }),
+    });
+    expect(createRes.status).toBe(200);
+
+    const row = await env.DB.prepare(
+      "SELECT name, secret FROM plg_field_guard_items ORDER BY id DESC LIMIT 1",
+    ).first<{ name: string; secret: string | null }>();
+    expect(row?.name).toBe("Alice");
+    expect(row?.secret).toBeNull();
+
+    const cleanup = await SELF.fetch("http://localhost/api/admin/plugins/field-guard", {
+      method: "DELETE",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(cleanup.status).toBe(200);
+  });
+
   it("Backup export → restore", async () => {
     // Export backup
     const exportRes = await SELF.fetch("http://localhost/api/admin/backup/export?format=json", {

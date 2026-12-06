@@ -5,6 +5,7 @@ import { DEFAULT_RELEASE_BASE_URL } from "../../shared/constants";
 import { AppError } from "../lib/response";
 import { all, first, getSetting, logActivity, now, run, setSetting } from "../db/client";
 import { decryptSecret, randomId, sha256Hex } from "../lib/crypto";
+import { fetchOutbound } from "../lib/outbound";
 import { unzipSync } from "fflate";
 import { getUpdateConfig, siteUrl } from "./settings";
 import { createSnapshot, loadSnapshot, restoreArchive } from "./backup";
@@ -61,18 +62,26 @@ export async function manifestUrl(env: Env): Promise<string> {
 
 export async function fetchReleaseManifest(env: Env, overrideUrl = ""): Promise<ReleaseManifest> {
   const url = overrideUrl || (await manifestUrl(env));
-  const response = await fetch(url, {
+  // The manifest URL is owner-supplied on /update/check-url, so it must not be
+  // usable as an SSRF primitive against internal services.
+  const { response, bytes } = await fetchOutbound(url, {
     headers: {
       accept: "application/json",
       "user-agent": `CFPress/${env.CFPRESS_VERSION ?? "0.1.0"}`,
       "cache-control": "no-cache",
     },
-    cf: { cacheTtl: 0 } as never,
+    maxBytes: 1024 * 1024,
+    timeoutMs: 15_000,
   });
   if (!response.ok) {
     throw new AppError(502, "release_unreachable", `The release server returned ${response.status}`);
   }
-  const payload = await response.json().catch(() => null);
+  let payload: unknown = null;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array()));
+  } catch {
+    payload = null;
+  }
   const parsed = releaseManifestSchema.safeParse(payload);
   if (!parsed.success) {
     throw new AppError(502, "release_invalid", "The release manifest is invalid", parsed.error.issues);
@@ -299,11 +308,19 @@ export async function applyUpdate(
   let migrations = 0;
 
   try {
-    const workerResponse = await fetch(manifest.worker_url, { headers: { "cache-control": "no-cache" } });
-    if (!workerResponse.ok) {
-      throw new AppError(502, "release_download_failed", `The worker bundle returned ${workerResponse.status}`);
+    const workerDownload = await fetchOutbound(manifest.worker_url, {
+      headers: { "cache-control": "no-cache" },
+      maxBytes: 25 * 1024 * 1024,
+      timeoutMs: 30_000,
+    });
+    if (!workerDownload.response.ok) {
+      throw new AppError(
+        502,
+        "release_download_failed",
+        `The worker bundle returned ${workerDownload.response.status}`,
+      );
     }
-    const workerBytes = new Uint8Array(await workerResponse.arrayBuffer());
+    const workerBytes = workerDownload.bytes ?? new Uint8Array();
     const workerHash = await sha256Hex(workerBytes);
     if (workerHash.toLowerCase() !== manifest.sha256.worker.toLowerCase()) {
       throw new AppError(422, "checksum_mismatch", "The worker bundle checksum does not match the release manifest");
@@ -311,11 +328,19 @@ export async function applyUpdate(
 
     let assetsZip: Uint8Array | null = null;
     if (manifest.sha256.assets) {
-      const assetsResponse = await fetch(manifest.assets_manifest_url, { headers: { "cache-control": "no-cache" } });
-      if (!assetsResponse.ok) {
-        throw new AppError(502, "release_download_failed", `The assets bundle returned ${assetsResponse.status}`);
+      const assetsDownload = await fetchOutbound(manifest.assets_manifest_url, {
+        headers: { "cache-control": "no-cache" },
+        maxBytes: 50 * 1024 * 1024,
+        timeoutMs: 60_000,
+      });
+      if (!assetsDownload.response.ok) {
+        throw new AppError(
+          502,
+          "release_download_failed",
+          `The assets bundle returned ${assetsDownload.response.status}`,
+        );
       }
-      const assetsBytes = new Uint8Array(await assetsResponse.arrayBuffer());
+      const assetsBytes = assetsDownload.bytes ?? new Uint8Array();
       const assetsHash = await sha256Hex(assetsBytes);
       if (assetsHash.toLowerCase() !== manifest.sha256.assets.toLowerCase()) {
         throw new AppError(422, "checksum_mismatch", "The assets bundle checksum does not match the release manifest");

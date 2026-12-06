@@ -20,5 +20,9 @@ export const migrations: readonly Migration[] = [
   {
     "name": "0004_account_security",
     "sql": "-- Account email management: recovery address, verification state, and\n-- short-lived requests that prove control of both the old and new address\n-- before either email is changed.\n\nALTER TABLE users ADD COLUMN recovery_email TEXT NOT NULL DEFAULT '';\nALTER TABLE users ADD COLUMN email_verified_at INTEGER;\nALTER TABLE users ADD COLUMN recovery_email_verified_at INTEGER;\n\nCREATE UNIQUE INDEX IF NOT EXISTS idx_users_recovery_email\n  ON users(recovery_email) WHERE recovery_email <> '';\n\nCREATE TABLE IF NOT EXISTS email_change_requests (\n  id TEXT PRIMARY KEY,\n  user_id TEXT NOT NULL,\n  email_type TEXT NOT NULL CHECK (email_type IN ('primary', 'recovery')),\n  action TEXT NOT NULL CHECK (action IN ('change', 'verify')),\n  previous_email TEXT NOT NULL DEFAULT '',\n  new_email TEXT NOT NULL DEFAULT '',\n  previous_code_hash TEXT,\n  new_code_hash TEXT NOT NULL,\n  attempts INTEGER NOT NULL DEFAULT 0,\n  expires_at INTEGER NOT NULL,\n  used_at INTEGER,\n  created_at INTEGER NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_email_change_user\n  ON email_change_requests(user_id, email_type, created_at DESC);\n"
+  },
+  {
+    "name": "0005_admin_hardening",
+    "sql": "-- Admin hardening: bind API keys to the owner who created them and allow\n-- optional expiry. Keys never inherit the identity of \"the oldest user\".\n\nALTER TABLE api_keys ADD COLUMN user_id TEXT;\nALTER TABLE api_keys ADD COLUMN created_by TEXT;\nALTER TABLE api_keys ADD COLUMN expires_at INTEGER;\n\nUPDATE api_keys\nSET user_id = (\n  SELECT id FROM users\n  WHERE role = 'owner' AND status = 'active'\n  ORDER BY created_at ASC LIMIT 1\n)\nWHERE user_id IS NULL;\n\nUPDATE api_keys SET created_by = user_id WHERE created_by IS NULL;\n\nCREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);\n"
   }
 ];

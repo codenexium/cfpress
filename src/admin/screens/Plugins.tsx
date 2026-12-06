@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { Bot, Eye, KeyRound, Plus, Power, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
-import { api, errorMessage } from "../api";
+import { api, apiSensitive, errorMessage } from "../api";
 import type { AiGenerationResult, PluginView } from "../types";
 import { useAsync } from "../hooks";
 import { useRouter } from "../router";
@@ -62,7 +62,7 @@ export function PluginsScreen() {
     try {
       const isZip = selectedFile.name.toLowerCase().endsWith(".zip");
       const query = licenseKey ? `?licenseKey=${encodeURIComponent(licenseKey)}` : "";
-      const result = await api<{ slug: string; version: string; licenseStatus: string }>(
+      const result = await apiSensitive<{ slug: string; version: string; licenseStatus: string }>(
         `/api/admin/plugins/upload${query}`,
         {
           method: "POST",
@@ -144,7 +144,7 @@ export function PluginsScreen() {
   async function remove() {
     if (!toDelete) return;
     try {
-      await api(`/api/admin/plugins/${toDelete.slug}${purge ? "?purge=true" : ""}`, { method: "DELETE" });
+      await apiSensitive(`/api/admin/plugins/${toDelete.slug}${purge ? "?purge=true" : ""}`, { method: "DELETE" });
       notify(purge ? "Plugin and its data deleted" : "Plugin uninstalled", "success");
       setToDelete(null);
       setPurge(false);

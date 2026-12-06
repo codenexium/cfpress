@@ -183,6 +183,8 @@ export interface SessionData {
   expiresAt: number;
   userAgent: string;
   ip: string;
+  /** Last successful step-up re-authentication for sensitive owner actions. */
+  elevatedAt?: number;
 }
 
 export interface AuthUser {

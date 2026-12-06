@@ -73,6 +73,22 @@ export async function findChallengeBySecret(
   );
 }
 
+export async function findActiveChallengeByEmail(
+  env: Env,
+  kind: ChallengeKind,
+  email: string,
+): Promise<ChallengeRow | null> {
+  return first<ChallengeRow>(
+    env.DB,
+    `SELECT * FROM auth_challenges
+     WHERE kind = ? AND lower(email) = lower(?) AND used_at IS NULL AND expires_at > ?
+     ORDER BY created_at DESC LIMIT 1`,
+    kind,
+    email,
+    now(),
+  );
+}
+
 export async function findChallengeById(env: Env, id: string, kind: ChallengeKind): Promise<ChallengeRow | null> {
   return first<ChallengeRow>(
     env.DB,

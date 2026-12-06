@@ -97,7 +97,7 @@ export function validatePlugin(manifestInput: unknown): ValidatedPlugin {
       if (!IDENTIFIER.test(endpoint.handler.table) || !endpoint.handler.table.startsWith(tablePrefix)) {
         throw new AppError(400, "plugin_sql_prefix", `D1 endpoint table must start with ${tablePrefix}`);
       }
-      for (const column of [...endpoint.handler.columns, ...Object.keys(endpoint.handler.where), ...Object.keys(endpoint.handler.values)]) {
+      for (const column of [...endpoint.handler.columns, ...endpoint.handler.fields, ...Object.keys(endpoint.handler.where), ...Object.keys(endpoint.handler.values)]) {
         if (!IDENTIFIER.test(column)) throw new AppError(400, "plugin_sql_rejected", `Invalid plugin column: ${column}`);
       }
       if (endpoint.handler.orderBy && !/^[a-z][a-z0-9_]*(?:\s+(?:ASC|DESC))?$/i.test(endpoint.handler.orderBy)) {

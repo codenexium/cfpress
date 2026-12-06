@@ -74,6 +74,44 @@ export async function canonicalHost(env: Env): Promise<string> {
   return getSettingString(env, "canonical_host", "");
 }
 
+/**
+ * Origin used for security-sensitive links and WebAuthn.
+ *
+ * The request Host header is attacker-controlled until the site is fully
+ * locked to a canonical host, so prefer the configured host when it differs
+ * from the request. Local development keeps the request origin so passkeys
+ * and magic links work on http://localhost.
+ */
+export async function trustedOrigin(
+  env: Env,
+  requestUrl: string,
+): Promise<{ origin: string; rpID: string }> {
+  const url = new URL(requestUrl);
+  const configured = (await canonicalHost(env)).trim();
+  if (!configured) return { origin: url.origin, rpID: url.hostname };
+
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(configured)
+    ? configured
+    : `https://${configured.replace(/^\/+/, "")}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.host.toLowerCase() === url.host.toLowerCase()) {
+      return { origin: url.origin, rpID: url.hostname };
+    }
+    const localHost =
+      parsed.hostname === "localhost" ||
+      parsed.hostname.endsWith(".localhost") ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "::1";
+    return {
+      origin: `${localHost ? url.protocol : "https:"}//${parsed.host}`,
+      rpID: parsed.hostname,
+    };
+  } catch {
+    return { origin: url.origin, rpID: url.hostname };
+  }
+}
+
 export async function designTokens(env: Env): Promise<Record<string, string>> {
   const rows = await all<{ token_key: string; value: string }>(
     env.DB,

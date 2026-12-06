@@ -83,4 +83,47 @@ describe("plugin SQL validation", () => {
       }),
     ).toThrow(AppError);
   });
+
+  it("accepts a D1 write field allowlist", () => {
+    const result = validatePlugin({
+      ...BASE_MANIFEST,
+      schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id INTEGER, name TEXT);",
+      endpoints: [
+        {
+          method: "POST",
+          path: "/create",
+          handler: {
+            type: "d1",
+            operation: "insert",
+            table: "plg_testimonials_items",
+            fields: ["name"],
+          },
+        },
+      ],
+    });
+    const handler = result.manifest.endpoints[0]?.handler;
+    expect(handler?.type).toBe("d1");
+    if (handler?.type === "d1") expect(handler.fields).toEqual(["name"]);
+  });
+
+  it("rejects invalid D1 write field names", () => {
+    expect(() =>
+      validatePlugin({
+        ...BASE_MANIFEST,
+        schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id INTEGER, name TEXT);",
+        endpoints: [
+          {
+            method: "POST",
+            path: "/create",
+            handler: {
+              type: "d1",
+              operation: "insert",
+              table: "plg_testimonials_items",
+              fields: ["name; DROP TABLE users"],
+            },
+          },
+        ],
+      }),
+    ).toThrow(AppError);
+  });
 });

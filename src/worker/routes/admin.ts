@@ -35,7 +35,7 @@ import { z } from "zod";
 import { all, first, getSetting, logActivity, now, run, setSetting } from "../db/client";
 import { AppError, fail, ok } from "../lib/response";
 import { randomId, randomToken, sha256Hex } from "../lib/crypto";
-import { findUserById, requestIp } from "../services/auth";
+import { findUserById, requestIp, requireStepUp } from "../services/auth";
 import {
   accountViewFrom,
   cancelEmailChange,
@@ -1102,6 +1102,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   });
 
   app.put("/api/admin/settings/security", async (c) => {
+    requireStepUp(c);
     const input = securitySettingsSchema.parse(await c.req.json());
     await setSetting(c.env, "security", input);
     await setSetting(c.env, "canonical_host", input.canonicalHost);
@@ -1175,6 +1176,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/recovery-codes", async (c) => {
+    requireStepUp(c);
     recoverySchema.parse(await c.req.json());
     const user = c.get("user");
     if (!user) throw new AppError(401, "unauthorized", "Authentication required");
@@ -1190,11 +1192,13 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
     return ok(c, { codes, warning: "These codes will not be shown again. Store them somewhere safe." });
   });
 
-  // API keys
+  // API keys. Key management is owner-session only; this route is never
+  // reachable with a bearer key (see admin-access.ts), so a leaked automation
+  // key cannot mint a stronger key or rotate credentials.
   app.get("/api/admin/api-keys", async (c) => {
-    const rows = await all<{ id: string; name: string; key_prefix: string; scopes: string; last_used_at: number | null; revoked_at: number | null; created_at: number }>(
+    const rows = await all<{ id: string; name: string; key_prefix: string; scopes: string; last_used_at: number | null; revoked_at: number | null; expires_at: number | null; created_at: number }>(
       c.env.DB,
-      "SELECT id, name, key_prefix, scopes, last_used_at, revoked_at, created_at FROM api_keys ORDER BY created_at DESC",
+      "SELECT id, name, key_prefix, scopes, last_used_at, revoked_at, expires_at, created_at FROM api_keys ORDER BY created_at DESC",
     );
     return ok(c, {
       items: rows.map((row) => ({
@@ -1204,6 +1208,7 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
         scopes: JSON.parse(row.scopes),
         lastUsedAt: nowIso(row.last_used_at),
         revoked: Boolean(row.revoked_at),
+        expiresAt: nowIso(row.expires_at),
         createdAt: nowIso(row.created_at),
       })),
       availableScopes: API_SCOPES,
@@ -1211,19 +1216,30 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/api-keys", async (c) => {
+    requireStepUp(c);
     const input = apiKeyInputSchema.parse(await c.req.json());
+    const owner = c.get("user");
+    if (!owner || c.get("authMethod") !== "session") {
+      throw new AppError(403, "session_required", "Sign in to create API keys");
+    }
     const raw = `cfp_${randomToken(32)}`;
     const id = randomId("key");
     const prefix = raw.slice(0, 12);
+    const createdAt = now();
+    const expiresAt = input.expiresInDays ? createdAt + input.expiresInDays * 24 * 60 * 60 * 1000 : null;
     await run(
       c.env.DB,
-      "INSERT INTO api_keys (id, name, key_prefix, key_hash, scopes, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO api_keys (id, name, key_prefix, key_hash, scopes, user_id, created_by, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       input.name,
       prefix,
       await sha256Hex(raw),
       JSON.stringify(input.scopes),
-      now(),
+      owner.id,
+      owner.id,
+      expiresAt,
+      createdAt,
     );
     await logActivity(c.env, {
       actorId: c.get("user")?.id ?? null,
@@ -1234,11 +1250,38 @@ export function registerAdminRoutes(app: Hono<AppEnv>): void {
       detail: { name: input.name, scopes: input.scopes },
       ip: requestIp(c),
     });
-    return ok(c, { id, name: input.name, key: raw, prefix, scopes: input.scopes }, 201);
+    return ok(c, {
+      id,
+      name: input.name,
+      key: raw,
+      prefix,
+      scopes: input.scopes,
+      expiresAt: nowIso(expiresAt),
+    }, 201);
   });
 
   app.delete("/api/admin/api-keys/:id", async (c) => {
-    await run(c.env.DB, "UPDATE api_keys SET revoked_at = ? WHERE id = ?", now(), c.req.param("id"));
+    requireStepUp(c);
+    const owner = c.get("user");
+    if (!owner || c.get("authMethod") !== "session") {
+      throw new AppError(403, "session_required", "Sign in to revoke API keys");
+    }
+    const result = await run(
+      c.env.DB,
+      "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND (user_id = ? OR user_id IS NULL)",
+      now(),
+      c.req.param("id"),
+      owner.id,
+    );
+    if (!(result.meta.changes ?? 0)) throw new AppError(404, "not_found", "API key not found");
+    await logActivity(c.env, {
+      actorId: owner.id,
+      actorEmail: owner.email,
+      action: "api_key.revoke",
+      entityType: "api_key",
+      entityId: c.req.param("id"),
+      ip: requestIp(c),
+    });
     return ok(c, { revoked: true });
   });
 

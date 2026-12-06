@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { api, downloadUrl, errorMessage } from "../api";
+import { api, apiSensitive, downloadUrl, errorMessage } from "../api";
 import { AI_PROVIDERS, AI_PROVIDER_PRESETS, EMAIL_PROVIDERS, type AiProvider, type EmailProvider } from "../../shared/constants";
 import type {
   AccountView,
@@ -286,7 +286,7 @@ function SecuritySettings({
   async function save() {
     setSaving(true);
     try {
-      await api("/api/admin/settings/security", { method: "PUT", body: form });
+      await apiSensitive("/api/admin/settings/security", { method: "PUT", body: form });
       notify("Security settings saved", "success");
       onSaved();
     } catch (cause) {
@@ -309,7 +309,7 @@ function SecuritySettings({
   async function generateRecovery() {
     setBusy("recovery");
     try {
-      const result = await api<{ codes: string[]; warning: string }>("/api/admin/recovery-codes", {
+      const result = await apiSensitive<{ codes: string[]; warning: string }>("/api/admin/recovery-codes", {
         method: "POST",
         body: { confirm: true },
       });
@@ -1201,7 +1201,7 @@ function BackupSettings() {
     try {
       const form = new FormData();
       form.append("file", restoreFile);
-      const result = await api<{ tables: number; rows: number; media: number }>("/api/admin/backup/restore", {
+      const result = await apiSensitive<{ tables: number; rows: number; media: number }>("/api/admin/backup/restore", {
         method: "POST",
         raw: form,
       });
@@ -1218,7 +1218,7 @@ function BackupSettings() {
   async function restoreSnapshot(id: string) {
     setBusy(`restore-${id}`);
     try {
-      await api(`/api/admin/backup/restore-snapshot/${id}`, { method: "POST" });
+      await apiSensitive(`/api/admin/backup/restore-snapshot/${id}`, { method: "POST" });
       notify("Snapshot restored", "success");
       status.reload();
     } catch (cause) {
@@ -1470,7 +1470,7 @@ function UpdateSettings() {
     if (!applyManifest) return;
     setBusy("apply");
     try {
-      const result = await api<{ fromVersion: string; toVersion: string; migrations: number }>("/api/admin/update/apply", {
+      const result = await apiSensitive<{ fromVersion: string; toVersion: string; migrations: number }>("/api/admin/update/apply", {
         method: "POST",
         body: { manifest: applyManifest, confirm: true },
       });
@@ -1488,7 +1488,7 @@ function UpdateSettings() {
   async function rollback(updateId: string) {
     setBusy(`rollback-${updateId}`);
     try {
-      await api("/api/admin/update/rollback", { method: "POST", body: { updateId } });
+      await apiSensitive("/api/admin/update/rollback", { method: "POST", body: { updateId } });
       notify("Rolled back", "success");
       status.reload();
     } catch (cause) {
@@ -1636,7 +1636,7 @@ function ApiKeySettings() {
     if (!name.trim() || scopes.length === 0) return;
     setBusy(true);
     try {
-      const result = await api<{ key: string; name: string }>("/api/admin/api-keys", {
+      const result = await apiSensitive<{ key: string; name: string }>("/api/admin/api-keys", {
         method: "POST",
         body: { name, scopes },
       });
@@ -1653,7 +1653,7 @@ function ApiKeySettings() {
 
   async function revoke(id: string) {
     try {
-      await api(`/api/admin/api-keys/${id}`, { method: "DELETE" });
+      await apiSensitive(`/api/admin/api-keys/${id}`, { method: "DELETE" });
       notify("API key revoked", "success");
       data.reload();
     } catch (cause) {

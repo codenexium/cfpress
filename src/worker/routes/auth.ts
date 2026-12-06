@@ -10,20 +10,24 @@ import {
 } from "@simplewebauthn/server";
 import { ok, AppError } from "../lib/response";
 import { all, first, logActivity, now, run } from "../db/client";
-import { base64ToBytes, bytesToBase64, randomToken } from "../lib/crypto";
+import { base64ToBytes, bytesToBase64, constantTimeEqual, randomToken, sha256Hex } from "../lib/crypto";
 import { rateLimit } from "../lib/rate-limit";
 import {
   assertCsrf,
   clearSessionCookie,
   createSession,
   destroySession,
+  elevateSession,
   findUserByEmail,
+  isActiveOwner,
   isSecureRequest,
+  isStepUpFresh,
   listSessions,
   requestIp,
   revokeSession,
   sessionDays,
   setUserLastLogin,
+  STEP_UP_TTL_MS,
   userAgent,
   writeSessionCookie,
 } from "../services/auth";
@@ -31,6 +35,7 @@ import {
   consumeChallenge,
   consumeRecoveryCode,
   createChallenge,
+  findActiveChallengeByEmail,
   findChallengeById,
   findChallengeBySecret,
   incrementAttempts,
@@ -38,7 +43,7 @@ import {
   remainingRecoveryCodes,
 } from "../services/challenges";
 import { sendMagicLink, sendOtp, sendSecurityAlert } from "../services/email";
-import { isSetupComplete, siteName } from "../services/settings";
+import { isSetupComplete, siteName, trustedOrigin } from "../services/settings";
 import { isDevAutoLogin } from "../services/dev-auth";
 
 const emailRequestSchema = z.object({ email: z.string().email().max(320) });
@@ -54,18 +59,22 @@ const passkeyRegisterVerifySchema = z.object({
   response: z.record(z.string(), z.unknown()),
   name: z.string().max(80).default("Passkey"),
 });
+const stepUpOtpSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 
-function origin(c: { req: { url: string } }): { origin: string; rpID: string } {
-  const url = new URL(c.req.url);
-  return { origin: url.origin, rpID: url.hostname };
+function origin(c: { req: { url: string }; env: AppEnv["Bindings"] }): Promise<{ origin: string; rpID: string }> {
+  return trustedOrigin(c.env, c.req.url);
 }
 
 async function finishLogin(c: Parameters<typeof writeSessionCookie>[0], user: UserRow): Promise<Response> {
+  if (!isActiveOwner(user)) {
+    throw new AppError(403, "owner_only", "This account cannot sign in to the admin panel");
+  }
   const days = await sessionDays(c.env);
   const { token, session } = await createSession(c.env, user, {
     userAgent: userAgent(c),
     ip: requestIp(c),
     days,
+    elevatedAt: now(),
   });
   writeSessionCookie(c, token, { secure: isSecureRequest(c), days });
   await setUserLastLogin(c.env, user.id);
@@ -144,7 +153,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const limit = await rateLimit(c.env, `magic:${email.toLowerCase()}:${requestIp(c)}`, 5, 15 * 60);
     if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
     const user = await findUserByEmail(c.env, email);
-    if (user && user.status === "active") {
+    if (user && isActiveOwner(user)) {
       await run(
         c.env.DB,
         "UPDATE auth_challenges SET used_at = ? WHERE email = ? AND kind = 'magic' AND used_at IS NULL",
@@ -153,7 +162,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       );
       const secret = randomToken(32);
       await createChallenge(c.env, { kind: "magic", secret, userId: user.id, email: user.email });
-      const link = `${new URL(c.req.url).origin}/api/auth/magic/verify?token=${encodeURIComponent(secret)}`;
+      const link = `${(await origin(c)).origin}/api/auth/magic/verify?token=${encodeURIComponent(secret)}`;
       const delivery = await sendMagicLink(c.env, user.email, link);
       if (!delivery.ok) {
         console.error("Magic link delivery failed", { requestId: c.get("requestId"), error: delivery.error });
@@ -170,7 +179,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       throw new AppError(400, "invalid_token", "This sign-in link is invalid or has expired");
     }
     const user = await first<UserRow>(c.env.DB, "SELECT * FROM users WHERE id = ? AND status = 'active'", challenge.user_id);
-    if (!user) throw new AppError(400, "invalid_token", "This account is unavailable");
+    if (!user || !isActiveOwner(user)) throw new AppError(400, "invalid_token", "This account is unavailable");
     const consumed = await consumeChallenge(c.env, challenge.id);
     if (!consumed) throw new AppError(400, "invalid_token", "This sign-in link has already been used");
 
@@ -179,6 +188,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       userAgent: userAgent(c),
       ip: requestIp(c),
       days,
+      elevatedAt: now(),
     });
     void session;
     writeSessionCookie(c, sessionToken, { secure: isSecureRequest(c), days });
@@ -192,7 +202,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const limit = await rateLimit(c.env, `otp:${email.toLowerCase()}:${requestIp(c)}`, 5, 15 * 60);
     if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
     const user = await findUserByEmail(c.env, email);
-    if (user && user.status === "active") {
+    if (user && isActiveOwner(user)) {
       await run(
         c.env.DB,
         "UPDATE auth_challenges SET used_at = ? WHERE email = ? AND kind = 'otp' AND used_at IS NULL",
@@ -213,13 +223,19 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const body = otpVerifySchema.parse(await c.req.json());
     const limit = await rateLimit(c.env, `otp-verify:${body.email.toLowerCase()}`, 10, 10 * 60);
     if (!limit.allowed) throw new AppError(429, "rate_limited", "Too many attempts. Request a new code.");
-    const challenge = await findChallengeBySecret(c.env, "otp", body.code);
-    if (!challenge || challenge.email?.toLowerCase() !== body.email.toLowerCase() || !challenge.user_id) {
-      if (challenge) await incrementAttempts(c.env, challenge.id);
+    const challenge = await findActiveChallengeByEmail(c.env, "otp", body.email);
+    if (!challenge || !challenge.user_id || challenge.attempts >= 5) {
+      if (challenge) await consumeChallenge(c.env, challenge.id);
+      throw new AppError(400, "invalid_code", "The code is invalid or has expired");
+    }
+    const suppliedHash = await sha256Hex(body.code);
+    if (!constantTimeEqual(suppliedHash, challenge.token_hash ?? "")) {
+      await incrementAttempts(c.env, challenge.id);
+      if (challenge.attempts + 1 >= 5) await consumeChallenge(c.env, challenge.id);
       throw new AppError(400, "invalid_code", "The code is invalid or has expired");
     }
     const user = await first<UserRow>(c.env.DB, "SELECT * FROM users WHERE id = ? AND status = 'active'", challenge.user_id);
-    if (!user) throw new AppError(400, "invalid_code", "The account is unavailable");
+    if (!user || !isActiveOwner(user)) throw new AppError(400, "invalid_code", "The account is unavailable");
     if (!(await consumeChallenge(c.env, challenge.id))) {
       throw new AppError(400, "invalid_code", "The code has already been used");
     }
@@ -231,7 +247,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
     const limit = await rateLimit(c.env, `recovery:${body.email.toLowerCase()}`, 5, 30 * 60);
     if (!limit.allowed) throw new AppError(429, "rate_limited", "Too many recovery attempts");
     const user = await findUserByEmail(c.env, body.email);
-    if (!user || user.status !== "active" || !(await consumeRecoveryCode(c.env, user.id, body.code))) {
+    if (!user || !isActiveOwner(user) || !(await consumeRecoveryCode(c.env, user.id, body.code))) {
       throw new AppError(400, "invalid_code", "The recovery code is invalid or has already been used");
     }
     await sendSecurityAlert(c.env, user.email, "A recovery code was used", `A recovery code was used to sign in from ${requestIp(c)}. If this was not you, review your active sessions immediately.`);
@@ -240,9 +256,11 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/auth/passkey/register/options", async (c) => {
     const user = c.get("user");
-    if (!user) throw new AppError(401, "unauthorized", "Sign in before registering a passkey");
+    if (!user || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Sign in before registering a passkey");
+    }
     assertCsrf(c);
-    const { origin: expectedOrigin, rpID } = origin(c);
+    const { origin: expectedOrigin, rpID } = await origin(c);
     void expectedOrigin;
     const credentials = await all<{ credential_id: string; transports: string }>(
       c.env.DB,
@@ -260,7 +278,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
         id: credential.credential_id,
         transports: JSON.parse(credential.transports) as never[],
       })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
     });
     const challenge = await createChallenge(c.env, {
       kind: "passkey-register",
@@ -273,20 +291,22 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/auth/passkey/register/verify", async (c) => {
     const user = c.get("user");
-    if (!user) throw new AppError(401, "unauthorized", "Sign in before registering a passkey");
+    if (!user || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Sign in before registering a passkey");
+    }
     assertCsrf(c);
     const body = passkeyRegisterVerifySchema.parse(await c.req.json());
     const challenge = await findChallengeById(c.env, body.challengeId, "passkey-register");
     if (!challenge || challenge.user_id !== user.id || !challenge.challenge) {
       throw new AppError(400, "invalid_challenge", "The passkey challenge is invalid or expired");
     }
-    const { origin: expectedOrigin, rpID } = origin(c);
+    const { origin: expectedOrigin, rpID } = await origin(c);
     const verification = await verifyRegistrationResponse({
       response: body.response as never,
       expectedChallenge: challenge.challenge,
       expectedOrigin,
       expectedRPID: rpID,
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (!verification.verified || !verification.registrationInfo) {
       throw new AppError(400, "passkey_failed", "The passkey could not be verified");
@@ -363,7 +383,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/auth/passkey/login/options", async (c) => {
     const body = passkeyLoginOptionsSchema.parse(await c.req.json().catch(() => ({})));
-    const { rpID } = origin(c);
+    const { rpID } = await origin(c);
     const user = body.email ? await findUserByEmail(c.env, body.email) : null;
     const credentials = user
       ? await all<{ credential_id: string; transports: string }>(
@@ -378,7 +398,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
         id: credential.credential_id,
         transports: JSON.parse(credential.transports) as never[],
       })),
-      userVerification: "preferred",
+      userVerification: "required",
     });
     const challenge = await createChallenge(c.env, {
       kind: "passkey-login",
@@ -403,9 +423,12 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       transports: string;
     }>(c.env.DB, "SELECT * FROM webauthn_credentials WHERE credential_id = ?", response.id);
     if (!credential) throw new AppError(400, "passkey_failed", "This passkey is not registered");
+    if (challenge.user_id && challenge.user_id !== credential.user_id) {
+      throw new AppError(400, "passkey_failed", "This passkey does not belong to the requested account");
+    }
     const user = await first<UserRow>(c.env.DB, "SELECT * FROM users WHERE id = ? AND status = 'active'", credential.user_id);
-    if (!user) throw new AppError(400, "passkey_failed", "The account is unavailable");
-    const { origin: expectedOrigin, rpID } = origin(c);
+    if (!user || !isActiveOwner(user)) throw new AppError(400, "passkey_failed", "The account is unavailable");
+    const { origin: expectedOrigin, rpID } = await origin(c);
     const verification = await verifyAuthenticationResponse({
       response: response as never,
       expectedChallenge: challenge.challenge,
@@ -417,7 +440,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
         counter: credential.counter,
         transports: JSON.parse(credential.transports) as never[],
       },
-      requireUserVerification: false,
+      requireUserVerification: true,
     });
     if (!verification.verified) throw new AppError(400, "passkey_failed", "The passkey assertion was not verified");
     await consumeChallenge(c.env, challenge.id);
@@ -429,6 +452,197 @@ export function registerAuthRoutes(app: Hono<AppEnv>): void {
       credential.id,
     );
     return finishLogin(c, user);
+  });
+
+  // Step-up re-authentication for sensitive owner actions. Passkeys are the
+  // primary factor; email OTP is the fallback when passkeys are unavailable.
+  app.get("/api/auth/step-up/status", async (c) => {
+    const session = c.get("session");
+    if (!session) throw new AppError(401, "unauthorized", "Authentication required");
+    const passkeys = await first<{ count: number }>(
+      c.env.DB,
+      "SELECT COUNT(*) AS count FROM webauthn_credentials WHERE user_id = ?",
+      session.userId,
+    );
+    const config = await first<{ value: string }>(
+      c.env.DB,
+      "SELECT value FROM settings WHERE key = 'email_config'",
+    );
+    let emailProvider = "none";
+    try {
+      emailProvider = (JSON.parse(config?.value ?? "{}") as { provider?: string }).provider ?? "none";
+    } catch {
+      emailProvider = "none";
+    }
+    return ok(c, {
+      elevated: isStepUpFresh(session),
+      elevatedUntil: session.elevatedAt ? session.elevatedAt + STEP_UP_TTL_MS : null,
+      passkeys: (passkeys?.count ?? 0) > 0,
+      emailAvailable: emailProvider !== "none",
+      emailProvider,
+      email: session.email,
+      stepUpTtlSeconds: Math.floor(STEP_UP_TTL_MS / 1000),
+    });
+  });
+
+  app.post("/api/auth/step-up/passkey/options", async (c) => {
+    const session = c.get("session");
+    const user = c.get("user");
+    if (!session || !user || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Authentication required");
+    }
+    assertCsrf(c);
+    const credentials = await all<{ credential_id: string; transports: string }>(
+      c.env.DB,
+      "SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?",
+      user.id,
+    );
+    if (!credentials.length) throw new AppError(400, "no_passkey", "Register a passkey first");
+    const { rpID } = await origin(c);
+    const options = await generateAuthenticationOptions({
+      rpID,
+      allowCredentials: credentials.map((credential) => ({
+        id: credential.credential_id,
+        transports: JSON.parse(credential.transports) as never[],
+      })),
+      userVerification: "required",
+    });
+    const challenge = await createChallenge(c.env, {
+      kind: "passkey-login",
+      secret: options.challenge,
+      userId: user.id,
+      email: user.email,
+      payload: { stepUp: true },
+    });
+    return ok(c, { challengeId: challenge.id, options });
+  });
+
+  app.post("/api/auth/step-up/passkey/verify", async (c) => {
+    const session = c.get("session");
+    if (!session || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Authentication required");
+    }
+    assertCsrf(c);
+    const body = passkeyLoginVerifySchema.parse(await c.req.json());
+    const challenge = await findChallengeById(c.env, body.challengeId, "passkey-login");
+    if (!challenge?.challenge || challenge.user_id !== session.userId) {
+      throw new AppError(400, "invalid_challenge", "The step-up challenge is invalid or expired");
+    }
+    let isStepUp = false;
+    try {
+      isStepUp = (JSON.parse(challenge.payload) as { stepUp?: boolean }).stepUp === true;
+    } catch {
+      isStepUp = false;
+    }
+    if (!isStepUp) throw new AppError(400, "invalid_challenge", "The step-up challenge is invalid");
+    const response = body.response as never as { id: string };
+    const credential = await first<{
+      id: string;
+      user_id: string;
+      credential_id: string;
+      public_key: string;
+      counter: number;
+      transports: string;
+    }>(c.env.DB, "SELECT * FROM webauthn_credentials WHERE credential_id = ?", response.id);
+    if (!credential || credential.user_id !== session.userId) {
+      throw new AppError(400, "passkey_failed", "This passkey is not registered to this account");
+    }
+    const { origin: expectedOrigin, rpID } = await origin(c);
+    const verification = await verifyAuthenticationResponse({
+      response: response as never,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin,
+      expectedRPID: rpID,
+      credential: {
+        id: credential.credential_id,
+        publicKey: base64ToBytes(credential.public_key) as Uint8Array<ArrayBuffer>,
+        counter: credential.counter,
+        transports: JSON.parse(credential.transports) as never[],
+      },
+      requireUserVerification: true,
+    });
+    if (!verification.verified) throw new AppError(400, "passkey_failed", "The passkey assertion was not verified");
+    await consumeChallenge(c.env, challenge.id);
+    await run(
+      c.env.DB,
+      "UPDATE webauthn_credentials SET counter = ?, last_used_at = ? WHERE id = ?",
+      verification.authenticationInfo.newCounter,
+      now(),
+      credential.id,
+    );
+    await elevateSession(c, c.env);
+    await logActivity(c.env, {
+      actorId: session.userId,
+      actorEmail: session.email,
+      action: "auth.step_up.passkey",
+      ip: requestIp(c),
+    });
+    return ok(c, { elevated: true });
+  });
+
+  app.post("/api/auth/step-up/otp/request", async (c) => {
+    const session = c.get("session");
+    if (!session || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Authentication required");
+    }
+    assertCsrf(c);
+    const limit = await rateLimit(
+      c.env,
+      `step-up-otp:${session.userId}:${requestIp(c)}`,
+      5,
+      15 * 60,
+    );
+    if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
+    await run(
+      c.env.DB,
+      "UPDATE auth_challenges SET used_at = ? WHERE user_id = ? AND kind = 'otp' AND used_at IS NULL",
+      now(),
+      session.userId,
+    );
+    const code = otpCode();
+    await createChallenge(c.env, {
+      kind: "otp",
+      secret: code,
+      userId: session.userId,
+      email: session.email,
+      payload: { stepUp: true },
+    });
+    const delivery = await sendOtp(c.env, session.email, code);
+    if (!delivery.ok) throw new AppError(502, "email_failed", delivery.error ?? "Could not send the code");
+    return ok(c, { sent: true, email: session.email });
+  });
+
+  app.post("/api/auth/step-up/otp/verify", async (c) => {
+    const session = c.get("session");
+    if (!session || c.get("authMethod") !== "session") {
+      throw new AppError(401, "unauthorized", "Authentication required");
+    }
+    assertCsrf(c);
+    const body = stepUpOtpSchema.parse(await c.req.json());
+    const limit = await rateLimit(c.env, `step-up-otp-verify:${session.userId}`, 10, 10 * 60);
+    if (!limit.allowed) throw new AppError(429, "rate_limited", "Too many attempts. Request a new code.");
+    const challenge = await findActiveChallengeByEmail(c.env, "otp", session.email);
+    if (!challenge || challenge.user_id !== session.userId || challenge.attempts >= 5) {
+      if (challenge) await consumeChallenge(c.env, challenge.id);
+      throw new AppError(400, "invalid_code", "The code is invalid or has expired");
+    }
+    const suppliedHash = await sha256Hex(body.code);
+    if (!constantTimeEqual(suppliedHash, challenge.token_hash ?? "")) {
+      await incrementAttempts(c.env, challenge.id);
+      if (challenge.attempts + 1 >= 5) await consumeChallenge(c.env, challenge.id);
+      throw new AppError(400, "invalid_code", "The code is invalid or has expired");
+    }
+    if (!(await consumeChallenge(c.env, challenge.id))) {
+      throw new AppError(400, "invalid_code", "The code has already been used");
+    }
+    await elevateSession(c, c.env);
+    await logActivity(c.env, {
+      actorId: session.userId,
+      actorEmail: session.email,
+      action: "auth.step_up.otp",
+      ip: requestIp(c),
+    });
+    return ok(c, { elevated: true });
   });
 
   app.post("/api/auth/logout", async (c) => {

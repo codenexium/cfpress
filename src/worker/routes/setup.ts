@@ -45,9 +45,22 @@ export function registerSetupRoutes(app: Hono<AppEnv>): void {
 
     const existing = await findUserByEmail(c.env, body.adminEmail);
     const user = existing ?? (await createUser(c.env, { email: body.adminEmail, name: body.adminName, role: "owner" }));
-    if (existing) {
-      await run(c.env.DB, "UPDATE users SET role = 'owner', name = ?, updated_at = ? WHERE id = ?", body.adminName, now(), user.id);
-    }
+    // CFPress is single-owner: exactly one active account may reach /admin.
+    // Disable any other rows (for example legacy admin accounts) instead of
+    // leaving a second credential that could sign in later.
+    await run(
+      c.env.DB,
+      "UPDATE users SET role = 'admin', status = 'disabled', updated_at = ? WHERE id <> ?",
+      now(),
+      user.id,
+    );
+    await run(
+      c.env.DB,
+      "UPDATE users SET role = 'owner', status = 'active', name = ?, updated_at = ? WHERE id = ?",
+      body.adminName,
+      now(),
+      user.id,
+    );
 
     const origin = new URL(c.req.url).origin;
     const finalUrl = body.siteUrl || origin;
@@ -91,6 +104,7 @@ export function registerSetupRoutes(app: Hono<AppEnv>): void {
       userAgent: userAgent(c),
       ip: requestIp(c),
       days,
+      elevatedAt: timestamp,
     });
     writeSessionCookie(c, token, { secure: isSecureRequest(c), days });
 

@@ -3,7 +3,7 @@ import type { AppEnv } from "../env";
 import { z } from "zod";
 import { AppError, ok } from "../lib/response";
 import { all, logActivity, now, run } from "../db/client";
-import { requestIp, assertScope } from "../services/auth";
+import { requestIp, assertScope, requireStepUp } from "../services/auth";
 import {
   backupStats,
   backupZipStream,
@@ -94,6 +94,7 @@ export function registerBackupRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/admin/backup/restore", async (c) => {
     assertScope(c, "backup:write");
+    requireStepUp(c);
     const overwrite = c.req.query("overwrite") !== "false";
     const contentType = c.req.header("content-type") ?? "";
     let archive: unknown;
@@ -137,6 +138,7 @@ export function registerBackupRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/admin/backup/restore-snapshot/:id", async (c) => {
     assertScope(c, "backup:write");
+    requireStepUp(c);
     const archive = await loadSnapshot(c.env, c.req.param("id"));
     const result = await restoreArchive(c.env, archive, { overwrite: true, origin: requestOrigin(c) });
     await logActivity(c.env, {

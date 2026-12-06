@@ -4,7 +4,7 @@ import { z } from "zod";
 import { updateApplySchema } from "../../shared/schemas";
 import { AppError, ok } from "../lib/response";
 import { logActivity } from "../db/client";
-import { assertScope, requestIp } from "../services/auth";
+import { assertScope, requestIp, requireStepUp } from "../services/auth";
 import { getUpdateConfig } from "../services/settings";
 import {
   applyUpdate,
@@ -69,6 +69,7 @@ export function registerUpdateRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/admin/update/apply", async (c) => {
     assertScope(c, "update:write");
+    requireStepUp(c);
     const body = updateApplySchema.parse(await c.req.json());
     if (body.confirm !== true) throw new AppError(400, "confirmation_required", "Confirm the update before applying it");
 
@@ -87,6 +88,7 @@ export function registerUpdateRoutes(app: Hono<AppEnv>): void {
 
   app.post("/api/admin/update/rollback", async (c) => {
     assertScope(c, "update:write");
+    requireStepUp(c);
     const body = rollbackSchema.parse(await c.req.json());
     const result = await rollbackUpdate(c.env, body.updateId, new URL(c.req.url).origin);
     await logActivity(c.env, {

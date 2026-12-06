@@ -199,14 +199,14 @@ export function registerAiBuilderRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/ai/builds/:id/publish", async (c) => {
-    assertScope(c, "ai:generate");
+    assertScope(c, "content:write");
     const sessionId = c.req.param("id");
     const result = await publishBuild(c.env, sessionId, new URL(c.req.url).origin);
     return ok(c, { ...result, ...(await sessionDetail(c.env, sessionId)) });
   });
 
   app.post("/api/admin/ai/builds/:id/rollback", async (c) => {
-    assertScope(c, "ai:generate");
+    assertScope(c, "content:write");
     const sessionId = c.req.param("id");
     const result = await rollbackBuild(c.env, sessionId, new URL(c.req.url).origin);
     return ok(c, { ...result, ...(await sessionDetail(c.env, sessionId)) });

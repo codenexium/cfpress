@@ -32,6 +32,15 @@ export async function toAuthUser(row: UserRow): Promise<AuthUser> {
   return { id: row.id, email: row.email, name: row.name, role: row.role };
 }
 
+/**
+ * CFPress is a single-owner CMS. Only the active owner account may hold an
+ * admin session or use an admin API key. Plugin customers/members must never
+ * be stored in the core `users` table.
+ */
+export function isActiveOwner(user: UserRow | null | undefined): user is UserRow {
+  return Boolean(user && user.role === "owner" && user.status === "active");
+}
+
 export async function findUserByEmail(env: Env, email: string): Promise<UserRow | null> {
   return first<UserRow>(env.DB, "SELECT * FROM users WHERE lower(email) = lower(?)", email);
 }
@@ -73,7 +82,7 @@ export async function setUserLastLogin(env: Env, userId: string): Promise<void> 
 export async function createSession(
   env: Env,
   user: UserRow,
-  meta: { userAgent: string; ip: string; days: number },
+  meta: { userAgent: string; ip: string; days: number; elevatedAt?: number },
 ): Promise<{ token: string; session: SessionData }> {
   const token = randomToken(32);
   const key = await sessionKey(token);
@@ -89,6 +98,7 @@ export async function createSession(
     expiresAt,
     userAgent: meta.userAgent.slice(0, 300),
     ip: meta.ip,
+    ...(meta.elevatedAt ? { elevatedAt: meta.elevatedAt } : {}),
   };
   await env.KV.put(key, JSON.stringify(session), { expiration: Math.floor(expiresAt / 1000) });
   return { token, session };
@@ -234,20 +244,30 @@ export async function verifyApiKey(
   const hash = await hashApiKey(rawKey);
   const row = await first<{
     id: string;
-    name: string;
+    user_id: string | null;
     scopes: string;
-    created_at: number;
-    last_used_at: number | null;
+    expires_at: number | null;
     revoked_at: number | null;
   }>(
     env.DB,
-    "SELECT id, name, scopes, created_at, last_used_at, revoked_at FROM api_keys WHERE key_hash = ?",
+    "SELECT id, user_id, scopes, expires_at, revoked_at FROM api_keys WHERE key_hash = ?",
     hash,
   );
-  if (!row || row.revoked_at) return null;
-  const scopes = JSON.parse(row.scopes) as string[];
-  const userRow = await first<UserRow>(env.DB, "SELECT * FROM users ORDER BY created_at ASC LIMIT 1");
-  if (!userRow) return null;
+  if (!row || row.revoked_at || !row.user_id) return null;
+  if (row.expires_at !== null && row.expires_at <= now()) return null;
+
+  // Keys are bound to their creator. A key never authenticates as "the oldest
+  // user" and never works for a disabled or non-owner account.
+  const userRow = await findUserById(env, row.user_id);
+  if (!isActiveOwner(userRow)) return null;
+
+  let scopes: string[] = [];
+  try {
+    const parsed = JSON.parse(row.scopes);
+    if (Array.isArray(parsed)) scopes = parsed.filter((scope) => typeof scope === "string");
+  } catch {
+    return null;
+  }
   await run(env.DB, "UPDATE api_keys SET last_used_at = ? WHERE id = ?", now(), row.id);
   return { user: await toAuthUser(userRow), scopes, keyId: row.id };
 }
@@ -269,4 +289,40 @@ export function assertScope(c: Context<AppEnv>, scope: string): void {
   if (!scopes.includes(scope)) {
     throw new AppError(403, "missing_scope", `API key is missing the ${scope} scope`);
   }
+}
+
+/** How long a passkey/OTP re-authentication unlocks sensitive actions. */
+export const STEP_UP_TTL_MS = 10 * 60 * 1000;
+
+export function isStepUpFresh(session: SessionData | null | undefined): boolean {
+  if (!session?.elevatedAt) return false;
+  return Date.now() - session.elevatedAt < STEP_UP_TTL_MS;
+}
+
+/**
+ * Sensitive owner actions (credential rotation, destructive restores, update
+ * application) require a recent passkey or email-OTP re-authentication. API
+ * keys never satisfy step-up; those routes are session-only.
+ */
+export function requireStepUp(c: Context<AppEnv>): void {
+  if (c.get("authMethod") !== "session") {
+    throw new AppError(403, "session_required", "This action requires an owner session");
+  }
+  if (!isStepUpFresh(c.get("session"))) {
+    throw new AppError(403, "step_up_required", "Re-authenticate to continue");
+  }
+}
+
+/** Persist a successful step-up on the current session without signing out. */
+export async function elevateSession(c: Context<AppEnv>, env: Env): Promise<void> {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (!token) throw new AppError(401, "unauthorized", "Authentication required");
+  const key = await sessionKey(token);
+  const session = await env.KV.get<SessionData>(key, "json");
+  if (!session) throw new AppError(401, "unauthorized", "Session expired");
+  const updated: SessionData = { ...session, elevatedAt: now() };
+  await env.KV.put(key, JSON.stringify(updated), {
+    expiration: Math.floor(updated.expiresAt / 1000),
+  });
+  c.set("session", updated);
 }

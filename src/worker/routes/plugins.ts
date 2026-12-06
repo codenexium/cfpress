@@ -8,7 +8,8 @@ import { unzipSync } from "fflate";
 import { all, first, logActivity, now, run } from "../db/client";
 import { AppError, ok } from "../lib/response";
 import { rateLimit } from "../lib/rate-limit";
-import { assertCsrf, requestIp } from "../services/auth";
+import { assertCsrf, requestIp, requireStepUp } from "../services/auth";
+import { fetchOutbound, isSingleEmailAddress, sanitizeMailHeader } from "../lib/outbound";
 import {
   endpointPath,
   getActivePlugin,
@@ -103,7 +104,13 @@ async function runD1(
   }
 
   if (handler.operation === "insert") {
-    const values = { ...handler.values, ...body };
+    const values: Record<string, unknown> = { ...handler.values };
+    for (const [key, value] of Object.entries(body)) {
+      // When a manifest declares `fields`, the request body may only write
+      // those columns. Values hard-coded in the manifest are always applied.
+      if (handler.fields.length && !handler.fields.includes(key)) continue;
+      values[key] = value;
+    }
     const allowed = Object.keys(values).filter(
       (key) =>
         /^[a-z][a-z0-9_]*$/.test(key) &&
@@ -121,8 +128,14 @@ async function runD1(
 
   if (handler.operation === "update") {
     if (!whereKeys.length) throw new AppError(400, "plugin_request", "An update requires a WHERE clause");
-    const values = { ...handler.values, ...body };
-    const keys = Object.keys(values).filter((key) => /^[a-z][a-z0-9_]*$/.test(key) && !["id", "created_at", "updated_at"].includes(key));
+    const values: Record<string, unknown> = { ...handler.values };
+    for (const [key, value] of Object.entries(body)) {
+      if (handler.fields.length && !handler.fields.includes(key)) continue;
+      values[key] = value;
+    }
+    const keys = Object.keys(values).filter(
+      (key) => /^[a-z][a-z0-9_]*$/.test(key) && !["id", "created_at", "updated_at"].includes(key),
+    );
     if (!keys.length) throw new AppError(400, "plugin_request", "No values supplied");
     const result = await run(
       c.env.DB,
@@ -177,7 +190,9 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
     case "d1":
       return ok(c, await runD1(c, slug, handler, body));
     case "kv": {
-      const key = `plugin:${slug}:${interpolate(handler.key, body)}`;
+      const suffix = interpolate(handler.key, body);
+      if (suffix.length > 500) throw new AppError(400, "plugin_request", "The plugin key is too long");
+      const key = `plugin:${slug}:${suffix}`;
       if (handler.operation === "get") return ok(c, { value: await c.env.KV.get(key, "json") });
       if (handler.operation === "delete") {
         await c.env.KV.delete(key);
@@ -187,9 +202,19 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
       return ok(c, { saved: true });
     }
     case "email": {
+      const to = interpolate(handler.to, body).trim();
+      if (!isSingleEmailAddress(to)) {
+        throw new AppError(400, "plugin_invalid_recipient", "The email recipient is not a single valid address");
+      }
+      // Email is a high-abuse surface: cap it far below the generic endpoint
+      // budget so a public form cannot be turned into a bulk mail relay.
+      const emailLimit = await rateLimit(c.env, `plugin-email:${slug}:${requestIp(c)}`, 10, 10 * 60);
+      if (!emailLimit.allowed) {
+        throw new AppError(429, "rate_limited", `Try again in ${emailLimit.retryAfter} seconds`);
+      }
       const result = await sendEmail(c.env, {
-        to: interpolate(handler.to, body),
-        subject: interpolate(handler.subject, body),
+        to,
+        subject: sanitizeMailHeader(interpolate(handler.subject, body), 240) || "Plugin notification",
         html: interpolate(handler.html, body),
         kind: `plugin:${slug}`,
       });
@@ -197,12 +222,18 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
       return ok(c, { sent: true });
     }
     case "webhook": {
-      const response = await fetch(interpolate(handler.url, body), {
+      const payload = JSON.stringify({ ...handler.body, ...body, plugin: slug });
+      if (payload.length > 256 * 1024) {
+        throw new AppError(413, "too_large", "The webhook payload exceeds 256 KB");
+      }
+      const response = await fetchOutbound(interpolate(handler.url, body), {
         method: "POST",
         headers: { "content-type": "application/json", "user-agent": `CFPress-Plugin/${slug}` },
-        body: JSON.stringify({ ...handler.body, ...body, plugin: slug }),
+        body: payload,
+        readBody: false,
+        timeoutMs: 10_000,
       });
-      return ok(c, { forwarded: true, status: response.status });
+      return ok(c, { forwarded: true, status: response.response.status });
     }
     case "turnstile":
       return ok(c, { success: true });
@@ -248,6 +279,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/plugins/install", async (c) => {
+    requireStepUp(c);
     const body = pluginInstallSchema.parse(await c.req.json());
     const result = await installPlugin(c.env, body.manifest, {
       licenseKey: body.licenseKey,
@@ -266,17 +298,32 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/api/admin/plugins/upload", async (c) => {
+    requireStepUp(c);
     const contentType = c.req.header("content-type") ?? "";
     let manifest: unknown;
     const licenseKey = c.req.query("licenseKey") ?? "";
     if (contentType.includes("application/zip")) {
       const buffer = new Uint8Array(await c.req.arrayBuffer());
       if (buffer.byteLength > 5 * 1024 * 1024) throw new AppError(413, "too_large", "Plugin package exceeds 5 MB");
-      const files = unzipSync(buffer);
-      const expandedSize = Object.values(files).reduce((total, file) => total + file.byteLength, 0);
-      if (expandedSize > 15 * 1024 * 1024) {
-        throw new AppError(413, "too_large", "The expanded plugin package exceeds 15 MB");
-      }
+      // Refuse oversized entries *before* decompressing them, so a small zip
+      // bomb cannot exhaust Worker memory inside unzipSync.
+      let expandedSize = 0;
+      let oversized = false;
+      const files = unzipSync(buffer, {
+        filter: (info) => {
+          if (info.originalSize > 15 * 1024 * 1024) {
+            oversized = true;
+            return false;
+          }
+          expandedSize += info.originalSize;
+          if (expandedSize > 15 * 1024 * 1024) {
+            oversized = true;
+            return false;
+          }
+          return true;
+        },
+      });
+      if (oversized) throw new AppError(413, "too_large", "The expanded plugin package exceeds 15 MB");
       const entry = Object.entries(files).find(([name]) => name.endsWith("cfpress-plugin.json"));
       if (!entry) throw new AppError(400, "invalid_plugin", "The archive does not contain cfpress-plugin.json");
       try {
@@ -341,6 +388,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
   });
 
   app.delete("/api/admin/plugins/:slug", async (c) => {
+    requireStepUp(c);
     const slug = c.req.param("slug");
     const purge = c.req.query("purge") === "true";
     if (purge) {

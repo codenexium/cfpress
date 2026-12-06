@@ -3,10 +3,15 @@ import type { AppEnv } from "../env";
 import type { AuthUser } from "../../shared/types";
 import { randomId } from "../lib/crypto";
 import { AppError } from "../lib/response";
+import { adminAccessRule } from "../lib/admin-access";
 import { ensureMigrations } from "../db/migrations";
 import {
   assertCsrf,
+  clearSessionCookie,
   createSession,
+  destroySession,
+  findUserById,
+  isActiveOwner,
   isSecureRequest,
   readSession,
   requestIp,
@@ -50,6 +55,10 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
+      // Previews render author-controlled HTML. Sandbox them into an opaque
+      // origin so injected scripts cannot reach the admin session, cookies, or
+      // same-origin storage even though the preview is served from this host.
+      ...(isPreview ? ["sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads"] : []),
       `frame-ancestors ${isPreview ? "'self'" : "'none'"}`,
     ].join("; "),
   );
@@ -69,15 +78,24 @@ export const database = createMiddleware<AppEnv>(async (c, next) => {
 export const sessionLoader = createMiddleware<AppEnv>(async (c, next) => {
   const session = await readSession(c, c.env);
   if (session) {
-    c.set("session", session);
-    const user: AuthUser = {
-      id: session.userId,
-      email: session.email,
-      name: session.email,
-      role: session.role,
-    };
-    c.set("user", user);
-    c.set("authMethod", "session");
+    // Sessions are cached in KV, so re-check the owner row on every request.
+    // A disabled, deleted, or demoted user must lose access immediately rather
+    // than keeping admin rights for the cookie's remaining lifetime.
+    const owner = await findUserById(c.env, session.userId);
+    if (!isActiveOwner(owner)) {
+      await destroySession(c, c.env);
+      clearSessionCookie(c, isSecureRequest(c));
+    } else {
+      c.set("session", session);
+      const user: AuthUser = {
+        id: owner.id,
+        email: owner.email,
+        name: owner.name || owner.email,
+        role: owner.role,
+      };
+      c.set("user", user);
+      c.set("authMethod", "session");
+    }
   } else if (isDevAutoLogin(c.env, new URL(c.req.url).hostname)) {
     const user = await resolveDevUser(c.env, c);
     const days = 30;
@@ -85,6 +103,7 @@ export const sessionLoader = createMiddleware<AppEnv>(async (c, next) => {
       userAgent: userAgent(c),
       ip: requestIp(c),
       days,
+      elevatedAt: Date.now(),
     });
     writeSessionCookie(c, token, { secure: isSecureRequest(c), days });
     c.set("session", devSession);
@@ -111,6 +130,13 @@ export const adminGuard = createMiddleware<AppEnv>(async (c, next) => {
     const rawKey = authorization.slice(7).trim();
     const verified = await verifyApiKey(c.env, rawKey);
     if (!verified) throw new AppError(401, "invalid_api_key", "Invalid or revoked API key");
+    const rule = adminAccessRule(c.req.method, new URL(c.req.url).pathname);
+    if (rule.kind === "session") {
+      throw new AppError(403, "session_required", "This endpoint requires an owner session");
+    }
+    if (!verified.scopes.includes(rule.scope)) {
+      throw new AppError(403, "missing_scope", `API key is missing the ${rule.scope} scope`);
+    }
     c.set("user", verified.user);
     c.set("authMethod", "api-key");
     c.set("apiKeyScopes", verified.scopes);

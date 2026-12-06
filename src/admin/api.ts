@@ -86,6 +86,69 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   return envelope.data;
 }
 
+interface StepUpStatus {
+  elevated: boolean;
+  passkeys: boolean;
+  emailAvailable: boolean;
+  email: string;
+  emailProvider: string;
+}
+
+/**
+ * Re-authenticate the current owner session for a sensitive action. Passkeys
+ * are preferred; email OTP is the fallback. The server decides which actions
+ * require step-up and returns `step_up_required`.
+ */
+export async function requestStepUp(): Promise<void> {
+  const status = await api<StepUpStatus>("/api/auth/step-up/status");
+  if (status.elevated) return;
+
+  if (status.passkeys) {
+    try {
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const options = await api<{
+        challengeId: string;
+        options: Parameters<typeof startAuthentication>[0]["optionsJSON"];
+      }>("/api/auth/step-up/passkey/options", { method: "POST" });
+      const response = await startAuthentication({ optionsJSON: options.options });
+      await api("/api/auth/step-up/passkey/verify", {
+        method: "POST",
+        body: { challengeId: options.challengeId, response },
+      });
+      return;
+    } catch (cause) {
+      if (!status.emailAvailable) throw cause;
+    }
+  }
+
+  if (!status.emailAvailable) {
+    throw new ApiError(403, {
+      code: "step_up_unavailable",
+      message: "Add a passkey or configure email delivery before using this action.",
+    });
+  }
+
+  await api("/api/auth/step-up/otp/request", { method: "POST" });
+  const code = window.prompt(`Enter the 6-digit code sent to ${status.email}`);
+  if (!code) {
+    throw new ApiError(403, { code: "step_up_cancelled", message: "Re-authentication was cancelled" });
+  }
+  await api("/api/auth/step-up/otp/verify", { method: "POST", body: { code: code.trim() } });
+}
+
+/** Like api(), but transparently performs step-up and retries once. */
+export async function apiSensitive<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  try {
+    return await api<T>(path, options);
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.code === "step_up_required") {
+      await requestStepUp();
+      return api<T>(path, options);
+    }
+    throw cause;
+  }
+}
+
 export async function apiBlob(path: string): Promise<Blob> {
   const response = await fetch(path, { credentials: "same-origin" });
   if (!response.ok) throw new ApiError(response.status, { code: "download_failed", message: "Download failed" });

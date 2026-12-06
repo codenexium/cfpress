@@ -251,6 +251,7 @@ export const mediaUploadSchema = z.object({
 export const apiKeyInputSchema = z.object({
   name: z.string().min(1).max(120),
   scopes: z.array(z.enum(API_SCOPES)).min(1),
+  expiresInDays: z.coerce.number().int().min(1).max(3650).optional(),
 });
 
 export const settingsPatchSchema = z.object({
@@ -327,6 +328,9 @@ export const pluginEndpointSchema = z.object({
         columns: z.array(z.string()).max(50).default([]),
         where: z.record(z.string(), z.string()).default({}),
         values: z.record(z.string(), z.unknown()).default({}),
+        // Optional allowlist of columns a request body may write. When omitted
+        // any identifier-shaped body key is accepted (legacy manifests).
+        fields: z.array(z.string()).max(50).default([]),
         limit: z.coerce.number().int().min(1).max(500).default(50),
         orderBy: z.string().max(80).default(""),
       }),

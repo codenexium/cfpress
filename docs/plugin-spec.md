@@ -23,7 +23,8 @@
         "properties": {
           "method": { "enum": ["GET", "POST", "PUT", "DELETE", "PATCH"] },
           "path": { "type": "string", "pattern": "^/" },
-          "auth": { "enum": ["public", "user", "admin", "api"] },
+          "auth": { "enum": ["public", "admin"] },
+          "turnstile": { "type": "boolean" },
           "handler": { "type": "object" }
         }
       }
@@ -104,6 +105,8 @@ The shortcode resolver:
 
 ## Endpoints
 
+Auth modes are `public` (anyone) and `admin` (active owner session + CSRF). There is no per-customer identity in the declarative runtime.
+
 Handlers (simplified):
 
 ```json
@@ -112,9 +115,36 @@ Handlers (simplified):
   "operation": "select|insert|update|delete",
   "table": "plg_<slug>_items",
   "where": { "id": "?param" },
+  "fields": ["name", "email"],
   "returning": "*"
 }
 ```
+
+### D1 writes
+
+- `table` must start with `plg_<slug>_`.
+- `where` and `values` are taken from the manifest, not the request.
+- On `insert`/`update`, the request body may only write columns listed in `fields`. When `fields` is omitted (legacy manifests) any identifier-shaped body key is accepted. `id`, `created_at`, and `updated_at` are never writable.
+- Use `fields` for every new plugin; it keeps a public form from writing columns it should not control.
+
+### KV
+
+- Keys are namespaced under `plugin:<slug>:`; interpolated suffixes are capped at 500 characters.
+
+### Email
+
+- `to` must resolve to exactly one valid address. CR/LF is stripped from `subject`.
+- Email handlers are rate-limited to 10 sends per 10 minutes per IP, in addition to the endpoint limit.
+
+### Webhook
+
+- The final interpolated URL must be HTTPS.
+- Loopback, private, `.local`/`.internal` suffixed hosts, IP literals, and URLs with embedded credentials are refused.
+- Redirects are checked hop by hop; responses are not buffered.
+
+### Customer accounts
+
+If a plugin needs customers or members to log in, do not create them in the core `users` table. Run a standalone identity/session service (or keep read-only customer records in `plg_*` tables) and call it from the plugin. The declarative runtime deliberately cannot mint CFPress sessions for non-owner identities.
 
 ## Admin Views
 
