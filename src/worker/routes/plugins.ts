@@ -89,7 +89,14 @@ async function runD1(
   const where = { ...handler.where };
   const whereKeys = Object.keys(where).filter((key) => /^[a-z][a-z0-9_]*$/.test(key));
   const whereSql = whereKeys.length ? ` WHERE ${whereKeys.map((key) => `${key} = ?`).join(" AND ")}` : "";
-  const whereValues = whereKeys.map((key) => where[key] ?? "");
+  // Resolve :param placeholders in where values from request body (e.g. :id from URL path)
+  const whereValues = whereKeys.map((key) => {
+    const value = where[key] ?? "";
+    if (typeof value === "string" && value.startsWith(":") && body[value.slice(1)] !== undefined) {
+      return body[value.slice(1)];
+    }
+    return value;
+  });
 
   if (handler.operation === "select") {
     const columns = handler.columns.filter((column) => /^[a-z][a-z0-9_]*$/.test(column));
@@ -164,22 +171,55 @@ async function verifyTurnstile(env: AppEnv["Bindings"], slug: string, token: str
   if (!data.success) throw new AppError(400, "turnstile_failed", "The challenge could not be verified");
 }
 
+function pathToRegex(pattern: string): { regex: RegExp; paramNames: string[] } {
+  const paramNames: string[] = [];
+  const source = pattern
+    .replace(/:([a-zA-Z][a-zA-Z0-9_]*)/g, (_match, name: string) => {
+      paramNames.push(name);
+      return "([^/]+)";
+    })
+    .replace(/\//g, "\\/");
+  return { regex: new RegExp(`^${source}$`), paramNames };
+}
+
+function matchEndpointPath(pattern: string, path: string): Record<string, string> | null {
+  const { regex, paramNames } = pathToRegex(pattern);
+  const match = regex.exec(path);
+  if (!match) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < paramNames.length; i += 1) {
+    const name = paramNames[i];
+    const value = match[i + 1];
+    if (name === undefined || value === undefined) continue;
+    params[name] = value;
+  }
+  return params;
+}
+
 async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): Promise<Response> {
   const plugin = await getActivePlugin(c.env, slug);
   if (!plugin) throw new AppError(404, "plugin_not_found", "Plugin is not active");
   const method = c.req.method.toUpperCase();
-  const endpoint = plugin.manifest.endpoints.find(
-    (candidate) => candidate.method === method && endpointPath(candidate.path) === path,
-  );
-  if (!endpoint) throw new AppError(404, "plugin_endpoint_not_found", "Plugin endpoint not found");
+
+  let matched: { endpoint: typeof plugin.manifest.endpoints[number]; params: Record<string, string> } | null = null;
+  for (const candidate of plugin.manifest.endpoints) {
+    if (candidate.method !== method) continue;
+    const params = matchEndpointPath(endpointPath(candidate.path), path);
+    if (params === null) continue;
+    matched = { endpoint: candidate, params };
+    break;
+  }
+  if (!matched) throw new AppError(404, "plugin_endpoint_not_found", "Plugin endpoint not found");
+  const { endpoint, params } = matched;
+
   if (endpoint.auth === "admin") await requirePluginAdmin(c);
 
   const limit = await rateLimit(c.env, `plugin:${slug}:${requestIp(c)}`, 60, 60);
   if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
 
   const body = method === "GET" || method === "DELETE"
-    ? Object.fromEntries(new URL(c.req.url).searchParams)
-    : ((await c.req.json().catch(() => ({}))) as Record<string, unknown>);
+    ? { ...Object.fromEntries(new URL(c.req.url).searchParams), ...params }
+    : { ...((await c.req.json().catch(() => ({}))) as Record<string, unknown>), ...params };
   if (endpoint.turnstile) {
     const token = String(body["cf-turnstile-response"] ?? body.turnstileToken ?? "");
     await verifyTurnstile(c.env, slug, token);
