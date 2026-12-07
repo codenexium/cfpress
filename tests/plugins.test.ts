@@ -19,6 +19,15 @@ describe("plugin SQL validation", () => {
     expect(statements[0]).toContain("DEFAULT 'a;b'");
   });
 
+  it("keeps multi-line statements intact", () => {
+    const sql =
+      "CREATE TABLE IF NOT EXISTS plg_testimonials_items (\n  id INTEGER PRIMARY KEY,\n  name TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS plg_testimonials_items_idx ON plg_testimonials_items (id);";
+    const statements = splitSqlStatements(sql);
+    expect(statements).toHaveLength(2);
+    expect(statements[0]).toContain("\n");
+    expect(statements[0]).toContain("name TEXT NOT NULL");
+  });
+
   it("accepts valid create table", () => {
     const result = validatePlugin({
       ...BASE_MANIFEST,

@@ -32,6 +32,9 @@ pnpm dev                         # runs wrangler dev + vite admin build
 
 Open http://localhost:8787 — you'll be redirected to `/admin/setup`. Paste the `SETUP_TOKEN` from your `.dev.vars` to create the owner account.
 
+For a no-login dev loop (including testing plugin ZIP uploads), see
+[LOCAL-DEV.md](LOCAL-DEV.md).
+
 ### Local development without login (optional)
 
 When iterating locally you can skip magic links, passcodes, and passkeys:
@@ -98,6 +101,7 @@ tests/             # vitest (workers pool)
 
 ```bash
 pnpm dev              # wrangler dev + admin build
+pnpm dev:local        # wrangler dev with wrangler.dev.jsonc (auto-login, no setup)
 pnpm build            # migrations + admin build
 pnpm build:release    # full release bundle (worker.mjs + assets.json + release.json + SHA256SUMS.txt)
 pnpm deploy           # migrate remote D1 + wrangler deploy
@@ -150,24 +154,48 @@ pnpm format           # prettier
 
 ## Plugin System
 
-Plugins are declarative JSON manifests with optional ZIP assets:
+Plugins are declarative JSON manifests with optional ZIP assets. Place plugin source at `../plugin/<slug>/` (outside `cfpress-main/`), build a ZIP, and upload via **Admin → Plugins**.
+
+Example manifest (`../plugin/contact-forms/cfpress-plugin.json` — v1.1.0):
 
 ```json
 {
-  "slug": "testimonials",
-  "name": "Testimonials",
-  "version": "1.0.0",
-  "schemaSql": "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id INTEGER PRIMARY KEY, quote TEXT, author TEXT);",
+  "slug": "contact-forms",
+  "name": "Contact Forms",
+  "version": "1.1.0",
+  "schemaSql": "-- Contact Forms plugin tables\nCREATE TABLE IF NOT EXISTS plg_contact_forms_forms (\n  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),\n  slug TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  description TEXT DEFAULT '',\n  settings TEXT NOT NULL DEFAULT '{}',\n  created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),\n  updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)\n);\n\nCREATE TABLE IF NOT EXISTS plg_contact_forms_submissions (\n  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),\n  form_id TEXT NOT NULL,\n  reference_id TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(8)))),\n  submitter_name TEXT NOT NULL DEFAULT '',\n  submitter_email TEXT NOT NULL DEFAULT '',\n  payload TEXT NOT NULL DEFAULT '{}',\n  ip TEXT NOT NULL DEFAULT '',\n  user_agent TEXT NOT NULL DEFAULT '',\n  status TEXT NOT NULL DEFAULT 'new',\n  created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)\n);\n\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_form_id ON plg_contact_forms_submissions(form_id);\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_status ON plg_contact_forms_submissions(status);\nCREATE INDEX IF NOT EXISTS idx_plg_contact_forms_submissions_created_at ON plg_contact_forms_submissions(created_at DESC);\n",
   "endpoints": [
-    { "method": "GET", "path": "/list", "auth": "public", "handler": { "type": "d1", "operation": "select", "table": "plg_testimonials_items" } }
+    { "method": "POST", "path": "/submit", "auth": "public", "handler": { "type": "d1", "operation": "insert", "table": "plg_contact_forms_submissions", "fields": ["form_id", "submitter_name", "submitter_email", "payload", "ip", "user_agent"], "values": { "status": "new" } } },
+    { "method": "GET", "path": "/forms", "auth": "public", "handler": { "type": "d1", "operation": "select", "table": "plg_contact_forms_forms", "columns": ["id", "slug", "name", "description", "settings", "created_at", "updated_at"], "where": {}, "limit": 100, "orderBy": "created_at DESC" } },
+    { "method": "GET", "path": "/forms/:slug", "auth": "public", "handler": { "type": "d1", "operation": "select", "table": "plg_contact_forms_forms", "columns": ["id", "slug", "name", "description", "settings", "created_at", "updated_at"], "where": { "slug": ":slug" }, "limit": 1 } },
+    { "method": "POST", "path": "/forms", "auth": "admin", "handler": { "type": "d1", "operation": "insert", "table": "plg_contact_forms_forms", "fields": ["slug", "name", "description", "settings"], "values": {} } },
+    { "method": "DELETE", "path": "/forms/:slug", "auth": "admin", "handler": { "type": "d1", "operation": "delete", "table": "plg_contact_forms_forms", "where": { "slug": ":slug" } } },
+    { "method": "GET", "path": "/submissions", "auth": "admin", "handler": { "type": "d1", "operation": "select", "table": "plg_contact_forms_submissions", "columns": ["id", "form_id", "reference_id", "submitter_name", "submitter_email", "status", "created_at"], "where": {}, "limit": 100, "orderBy": "created_at DESC" } },
+    { "method": "GET", "path": "/submissions/:id", "auth": "admin", "handler": { "type": "d1", "operation": "select", "table": "plg_contact_forms_submissions", "columns": ["id", "form_id", "reference_id", "submitter_name", "submitter_email", "payload", "ip", "user_agent", "status", "created_at"], "where": { "id": ":id" }, "limit": 1 } },
+    { "method": "POST", "path": "/submissions/:id/status", "auth": "admin", "handler": { "type": "d1", "operation": "update", "table": "plg_contact_forms_submissions", "fields": ["status"], "where": { "id": ":id" } } },
+    { "method": "DELETE", "path": "/submissions", "auth": "admin", "handler": { "type": "d1", "operation": "delete", "table": "plg_contact_forms_submissions", "where": { "form_id": ":form_id" } } },
+    { "method": "GET", "path": "/settings", "auth": "admin", "handler": { "type": "kv", "operation": "get", "key": "settings" } },
+    { "method": "POST", "path": "/settings", "auth": "admin", "handler": { "type": "kv", "operation": "put", "key": "settings" } }
   ],
   "shortcodes": [
-    { "name": "testimonials", "html": "<div class=\"cf-testimonials\">{{plugin:testimonials:list}}</div>" }
+    { "name": "contact-form", "description": "Render a contact form. Renders the form matching its slug, or your first form. Example: {{plugin:contact-forms/contact-form}}", "html": "<div class=\"cf-contact-form-wrapper\" id=\"cf-contact-form\" data-form-slug=\"contact\">\n  <div class=\"cf-contact-form-loading\">Loading form...</div>\n  <div class=\"cf-contact-form-content\" style=\"display:none\"></div>\n  <div class=\"cf-contact-form-success\" style=\"display:none\">\n    <div class=\"cf-contact-form-message\">Thank you! Your message has been sent.</div>\n  </div>\n  <div class=\"cf-contact-form-error\" style=\"display:none\">\n    <div class=\"cf-contact-form-message cf-contact-form-error-msg\">Failed to send. Please try again.</div>\n  </div>\n</div>\n<script src=\"/_cfpress/plugin-assets/contact-forms/form.js\" data-form-slug=\"contact\"></script>", "css": ".cf-contact-form-wrapper{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:640px;margin:0 auto;padding:1rem}.cf-contact-form-loading{color:var(--cf-muted);font-size:0.9rem}.cf-contact-form-content{margin-top:1rem}.cf-contact-form{display:flex;flex-direction:column;gap:0.75rem;background:var(--cf-surface);border:1px solid var(--cf-border);border-radius:0.75rem;padding:1.5rem}.cf-contact-form label{font-size:0.85rem;font-weight:600;color:var(--cf-slate);margin-bottom:0.25rem;display:block}.cf-contact-form input, .cf-contact-form textarea, .cf-contact-form select{width:100%;padding:0.6rem 0.8rem;border:1px solid var(--cf-border);border-radius:0.5rem;background:var(--cf-background);color:var(--cf-slate);font-size:0.9rem;box-sizing:border-box}.cf-contact-form input:focus, .cf-contact-form textarea:focus, .cf-contact-form select:focus{outline:none;border-color:var(--cf-primary)}.cf-contact-form button{background:var(--cf-primary);color:#fff;border:none;border-radius:0.5rem;padding:0.75rem 1.5rem;font-size:0.9rem;font-weight:600;cursor:pointer}.cf-contact-form button:hover{opacity:0.9}.cf-contact-form .cf-field-row{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media (max-width:640px){.cf-contact-form .cf-field-row{grid-template-columns:1fr}}.cf-contact-form-message{padding:1rem;background:var(--cf-success);color:#fff;border-radius:0.5rem;margin-top:1rem}.cf-contact-form-error-msg{background:var(--cf-danger);color:#fff}", "js": "" }
   ],
-  "sidebarMenu": [{ "label": "Testimonials", "icon": "message-square", "route": "/admin/plugins/testimonials" }],
-  "adminView": { "type": "schema", "fields": [{ "name": "quote", "label": "Quote", "type": "textarea", "required": true }], "submitEndpoint": "/api/plugins/testimonials/create" }
+  "sidebarMenu": [
+    { "label": "Forms", "icon": "mail", "route": "/forms" },
+    { "label": "Submissions", "icon": "inbox", "route": "/submissions" },
+    { "label": "Settings", "icon": "settings", "route": "/settings" }
+  ],
+  "adminView": { "type": "iframe", "url": "/_cfpress/plugin-admin/contact-forms/index.html", "height": 720 }
 }
 ```
+
+**Rules:**
+- Tables must be prefixed `plg_<slug>_` (enforced)
+- Only `CREATE TABLE/INDEX IF NOT EXISTS` and `ALTER TABLE ADD COLUMN` allowed
+- Assets served from KV under `/api/plugins/<slug>/assets/*`
+- Admin views: `schema` (form) or `iframe` (external)
+- Public `GET /forms` enables shortcode to discover the first form
+- `id` / `reference_id` / `created_at` / `updated_at` use SQLite defaults so public inserts satisfy NOT NULL
 
 **Rules:**
 - Tables must be prefixed `plg_<slug>_` (enforced)

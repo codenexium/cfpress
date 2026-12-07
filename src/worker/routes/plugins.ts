@@ -350,20 +350,29 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       // bomb cannot exhaust Worker memory inside unzipSync.
       let expandedSize = 0;
       let oversized = false;
-      files = unzipSync(buffer, {
-        filter: (info) => {
-          if (info.originalSize > 15 * 1024 * 1024) {
-            oversized = true;
-            return false;
-          }
-          expandedSize += info.originalSize;
-          if (expandedSize > 15 * 1024 * 1024) {
-            oversized = true;
-            return false;
-          }
-          return true;
-        },
-      });
+      try {
+        files = unzipSync(buffer, {
+          filter: (info) => {
+            if (info.originalSize > 15 * 1024 * 1024) {
+              oversized = true;
+              return false;
+            }
+            expandedSize += info.originalSize;
+            if (expandedSize > 15 * 1024 * 1024) {
+              oversized = true;
+              return false;
+            }
+            return true;
+          },
+        });
+      } catch (err) {
+        console.error("PLUGIN_UPLOAD_UNZIP_ERROR", {
+          requestId: c.get("requestId"),
+          bufferSize: buffer.byteLength,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        throw new AppError(400, "invalid_plugin", "The plugin package is not a valid ZIP archive");
+      }
       if (oversized) throw new AppError(413, "too_large", "The expanded plugin package exceeds 15 MB");
       const entry = Object.entries(files).find(([name]) => name.endsWith("cfpress-plugin.json"));
       if (!entry) throw new AppError(400, "invalid_plugin", "The archive does not contain cfpress-plugin.json");
@@ -376,7 +385,21 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       const body = (await c.req.json()) as { manifest?: unknown } & Record<string, unknown>;
       manifest = body.manifest ?? body;
     }
-    const result = await installPlugin(c.env, manifest, { licenseKey, source: "upload" });
+    let result: { id: string; slug: string; version: string; licenseStatus: string };
+    try {
+      result = await installPlugin(c.env, manifest, { licenseKey, source: "upload" });
+    } catch (err) {
+      console.error("PLUGIN_UPLOAD_INSTALL_ERROR", {
+        requestId: c.get("requestId"),
+        slug:
+          typeof manifest === "object" && manifest !== null
+            ? (manifest as { slug?: string }).slug
+            : "unknown",
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+      throw err;
+    }
     const slug = result.slug;
 
     // Store plugin assets in KV for plug-and-play serving.
@@ -499,7 +522,14 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       : "application/octet-stream";
     return new Response(value as unknown as BodyInit, {
       status: 200,
-      headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=31536000, immutable" },
+      headers: {
+        "Content-Type": contentType,
+        // The admin HTML document must not be cached immutably: reinstalling a
+        // plugin rewrites this KV entry under the same URL. Other admin assets
+        // (js/css) are safe to cache long-term.
+        "Cache-Control":
+          contentType === "text/html" ? "no-cache" : "public, max-age=31536000, immutable",
+      },
     });
   });
 

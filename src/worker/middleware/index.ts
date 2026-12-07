@@ -35,11 +35,22 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
   const isAdmin = path === "/admin" || path.startsWith("/admin/");
   const isApi = path.startsWith("/api/");
   const isPreview = path.startsWith("/api/preview/");
+  // Plugin admin UIs are served same-origin and embedded by the admin SPA in an
+  // iframe, so they must be frameable by this origin (and only this origin).
+  const isPluginAdmin = path.startsWith("/_cfpress/plugin-admin/");
+  const allowSameOriginFrame = isPreview || isPluginAdmin;
   const scriptPolicy = isAdmin ? "'self'" : "'self' 'unsafe-inline'";
+
+  // Headers must be set *after* the handler runs. Hono keeps pre-`next()`
+  // headers in `c.preparedHeaders`, which are only merged when the handler
+  // resolves through `c.json()`/`c.body()`. Handlers that return a raw
+  // `new Response(...)` (plugin admin/asset routes) would otherwise drop every
+  // security header.
+  await next();
 
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", isAdmin ? "no-referrer" : "strict-origin-when-cross-origin");
-  c.header("X-Frame-Options", isPreview ? "SAMEORIGIN" : "DENY");
+  c.header("X-Frame-Options", allowSameOriginFrame ? "SAMEORIGIN" : "DENY");
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   c.header("Cross-Origin-Opener-Policy", "same-origin");
   c.header(
@@ -59,15 +70,13 @@ export const securityHeaders = createMiddleware<AppEnv>(async (c, next) => {
       // origin so injected scripts cannot reach the admin session, cookies, or
       // same-origin storage even though the preview is served from this host.
       ...(isPreview ? ["sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads"] : []),
-      `frame-ancestors ${isPreview ? "'self'" : "'none'"}`,
+      `frame-ancestors ${allowSameOriginFrame ? "'self'" : "'none'"}`,
     ].join("; "),
   );
   if (new URL(c.req.url).protocol === "https:") {
     c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   }
   if (isApi) c.header("Cache-Control", "no-store");
-
-  await next();
 });
 
 export const database = createMiddleware<AppEnv>(async (c, next) => {

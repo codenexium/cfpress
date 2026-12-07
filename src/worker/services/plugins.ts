@@ -174,7 +174,11 @@ export async function installPlugin(
 
   if (!existing || existing.version !== manifest.version) {
     for (const statement of validated.statements) {
-      await env.DB.exec(statement);
+      // D1's `exec()` splits its input on newlines, so a multi-line CREATE
+      // TABLE would be sent line-by-line and fail with "incomplete input".
+      // Each statement is a single SQL statement, so run it as a prepared
+      // statement instead.
+      await env.DB.prepare(statement).run();
     }
     await run(
       env.DB,

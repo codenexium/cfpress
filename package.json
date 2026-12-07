@@ -23,6 +23,7 @@
   "scripts": {
     "dev": "pnpm build:admin && wrangler dev",
     "dev:worker": "wrangler dev",
+    "dev:local": "pnpm build:admin && wrangler dev --config wrangler.dev.jsonc",
     "build": "pnpm migrations:generate && pnpm build:admin",
     "build:admin": "vite build",
     "build:release": "tsx scripts/build-release.ts",
