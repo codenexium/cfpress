@@ -55,6 +55,11 @@ function iconFor(name: string) {
   return ICONS[name] ?? Puzzle;
 }
 
+/** Treat `/admin/plugins/cn-form` and `/admin/plugins/cn-form/` as the same route. */
+function normalizePath(value: string): string {
+  return value.length > 1 ? value.replace(/\/+$/, "") : value;
+}
+
 interface NavItem {
   label: string;
   path: string;
@@ -191,12 +196,18 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
 
   const title = useMemo(() => {
     const all = [...nav, ...systemNav, ...pluginNav];
-    return all.find((item) => path === item.path || path.startsWith(`${item.path}/`))?.label ?? "CFPress";
+    const current = normalizePath(path);
+    return all.find((item) => {
+      const target = normalizePath(item.path);
+      return current === target || current.startsWith(`${target}/`);
+    })?.label ?? "CFPress";
   }, [path, nav, systemNav, pluginNav]);
 
   function isActive(item: NavItem): boolean {
-    if (item.path === "/admin/") return path === "/admin/" || path === "/admin";
-    return path === item.path || path.startsWith(`${item.path}/`);
+    const current = normalizePath(path);
+    const target = normalizePath(item.path);
+    if (target === "/admin") return current === "/admin";
+    return current === target || current.startsWith(`${target}/`);
   }
 
   return (

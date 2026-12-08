@@ -114,7 +114,12 @@ describe("CFPress E2E integration", () => {
       description: "Test plugin for E2E",
       schemaSql: "CREATE TABLE IF NOT EXISTS plg_test_plugin_items (id INTEGER PRIMARY KEY, name TEXT);",
       shortcodes: [
-        { name: "list", html: "<ul class='cf-test-list'><li>Plugin item 1</li><li>Plugin item 2</li></ul>", css: "", js: "" },
+        {
+          name: "list",
+          html: "<ul class='cf-test-list'><li>Plugin item 1</li><li>Plugin item 2</li></ul><span class='cf-test-arg'>{{plugin.arg}}</span>",
+          css: "",
+          js: "",
+        },
       ],
     };
 
@@ -161,6 +166,32 @@ describe("CFPress E2E integration", () => {
     const html = await renderRes.text();
     expect(html).toContain("Plugin Test");
     expect(html).toContain("cf-test-list");
+    // No argument → empty string, not the literal token.
+    expect(html).toContain("<span class='cf-test-arg'></span>");
+    expect(html).not.toContain("{{plugin.arg}}");
+
+    // Shortcode arguments target a form / variant: {{plugin:slug/shortcode:arg}}
+    const argPageRes = await SELF.fetch("http://localhost/api/admin/pages", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        title: "Plugin Arg Page",
+        slug: "plugin-arg-page",
+        path: "/plugin-arg-page",
+        html: "{{plugin:test-plugin/list:newsletter}}",
+        status: "draft",
+      }),
+    });
+    expect(argPageRes.status).toBe(201);
+    const argPageId = (await argPageRes.json()).data.page.id;
+    const argPubRes = await SELF.fetch(`http://localhost/api/admin/pages/${argPageId}/publish`, {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+    expect(argPubRes.status).toBe(200);
+    const argRenderRes = await SELF.fetch("http://localhost/plugin-arg-page");
+    expect(argRenderRes.status).toBe(200);
+    expect(await argRenderRes.text()).toContain("<span class='cf-test-arg'>newsletter</span>");
   });
 
   it("D1 endpoint enforces the manifest write field allowlist", async () => {

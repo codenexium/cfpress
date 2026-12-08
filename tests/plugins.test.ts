@@ -135,4 +135,89 @@ describe("plugin SQL validation", () => {
       }),
     ).toThrow(AppError);
   });
+
+  it("accepts D1 paging/search/sort allowlists and conditional notifications", () => {
+    const result = validatePlugin({
+      ...BASE_MANIFEST,
+      schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id INTEGER, name TEXT, status TEXT DEFAULT 'new');",
+      endpoints: [
+        {
+          method: "GET",
+          path: "/items",
+          handler: {
+            type: "d1",
+            operation: "select",
+            table: "plg_testimonials_items",
+            columns: ["id", "name", "status"],
+            searchColumns: ["name", "status"],
+            sortableColumns: ["name", "status"],
+            limit: 100,
+            orderBy: "id DESC",
+          },
+        },
+        {
+          method: "POST",
+          path: "/notify/owner",
+          handler: {
+            type: "email",
+            to: "{{settings.ownerEmail}}",
+            subject: "New item",
+            html: "<p>{{name}}</p>",
+            replyTo: "{{email}}",
+            enabledWhen: "settings.notifyOwner",
+          },
+        },
+        {
+          method: "POST",
+          path: "/notify/webhook",
+          handler: {
+            type: "webhook",
+            url: "{{settings.webhookUrl}}",
+            body: {},
+            enabledWhen: "settings.notifyWebhook",
+          },
+        },
+      ],
+    });
+
+    const select = result.manifest.endpoints[0]?.handler;
+    expect(select?.type).toBe("d1");
+    if (select?.type === "d1") {
+      expect(select.searchColumns).toEqual(["name", "status"]);
+      expect(select.sortableColumns).toEqual(["name", "status"]);
+    }
+    const webhook = result.manifest.endpoints[2]?.handler;
+    expect(webhook?.type).toBe("webhook");
+    if (webhook?.type === "webhook") {
+      expect(webhook.enabledWhen).toBe("settings.notifyWebhook");
+      expect(webhook.url).toBe("{{settings.webhookUrl}}");
+    }
+    const email = result.manifest.endpoints[1]?.handler;
+    expect(email?.type).toBe("email");
+    if (email?.type === "email") {
+      expect(email.replyTo).toBe("{{email}}");
+      expect(email.enabledWhen).toBe("settings.notifyOwner");
+    }
+  });
+
+  it("rejects invalid D1 search or sort column names", () => {
+    expect(() =>
+      validatePlugin({
+        ...BASE_MANIFEST,
+        schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id INTEGER, name TEXT);",
+        endpoints: [
+          {
+            method: "GET",
+            path: "/items",
+            handler: {
+              type: "d1",
+              operation: "select",
+              table: "plg_testimonials_items",
+              searchColumns: ["name; DROP TABLE users"],
+            },
+          },
+        ],
+      }),
+    ).toThrow(AppError);
+  });
 });

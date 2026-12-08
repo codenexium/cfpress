@@ -209,7 +209,7 @@ export function PluginAdminScreen({ slug, subPath = "" }: { slug: string; subPat
             title="Plugin panel"
             src={iframeUrl}
             style={{ width: "100%", height: adminView.data.adminView.height || 720, border: "1px solid var(--border)", borderRadius: 8 }}
-            sandbox="allow-scripts allow-forms allow-same-origin"
+            sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-downloads"
           />
         </Card>
       ) : null}

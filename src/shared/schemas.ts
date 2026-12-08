@@ -381,6 +381,10 @@ export const pluginEndpointSchema = z.object({
         fields: z.array(z.string()).max(50).default([]),
         limit: z.coerce.number().int().min(1).max(500).default(50),
         orderBy: z.string().max(80).default(""),
+        // Optional allowlists used by runtime paging/search/sort. Request bodies
+        // may only name columns declared here.
+        searchColumns: z.array(z.string()).max(20).default([]),
+        sortableColumns: z.array(z.string()).max(20).default([]),
       }),
       z.object({
         type: z.literal("kv"),
@@ -394,11 +398,20 @@ export const pluginEndpointSchema = z.object({
         to: z.string().max(320),
         subject: z.string().max(240),
         html: z.string().max(100_000),
+        // Optional Reply-To (may contain templates). Invalid/empty values are
+        // dropped rather than failing the send.
+        replyTo: z.string().max(320).default(""),
+        // Optional settings flag (for example `settings.notifyOwner`) that must
+        // be truthy for the message to be sent.
+        enabledWhen: z.string().max(120).default(""),
       }),
       z.object({
         type: z.literal("webhook"),
-        url: z.string().url().max(2048),
+        // May contain {{settings.*}} / {{field}} templates. The resolved URL is
+        // validated as https:// at send time; empty means "skip".
+        url: z.string().max(2048).default(""),
         body: z.record(z.string(), z.unknown()).default({}),
+        enabledWhen: z.string().max(120).default(""),
       }),
       z.object({
         type: z.literal("turnstile"),

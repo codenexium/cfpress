@@ -59,13 +59,36 @@ function tablePrefix(slug: string): string {
   return `${PLUGIN_TABLE_PREFIX}${slug.replace(/-/g, "_")}_`;
 }
 
-function interpolate(value: string, body: Record<string, unknown>): string {
-  return value.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
-    const raw = key.split(".").reduce<unknown>((current, part) => {
-      return current && typeof current === "object" ? (current as Record<string, unknown>)[part] : "";
-    }, body);
-    return raw === undefined || raw === null ? "" : String(raw).slice(0, 10_000);
-  });
+function interpolate(value: string, body: Record<string, unknown>, settings: Record<string, unknown> = {}): string {
+  let output = value;
+  // Two resolution passes let settings values (email/webhook templates) contain
+  // their own {{field}} tokens. The loop is capped to stop self-referential
+  // templates from spinning.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = output.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
+      const scope = key.startsWith("settings.") ? settings : body;
+      const path = key.startsWith("settings.") ? key.slice("settings.".length) : key;
+      const raw = path.split(".").reduce<unknown>((current, part) => {
+        return current && typeof current === "object" ? (current as Record<string, unknown>)[part] : "";
+      }, scope);
+      return raw === undefined || raw === null ? "" : String(raw).slice(0, 10_000);
+    });
+    if (next === output) return next;
+    output = next;
+  }
+  return output;
+}
+
+async function pluginSettingsValue(env: AppEnv["Bindings"], slug: string): Promise<Record<string, unknown>> {
+  const value = await env.KV.get(`plugin:${slug}:settings`, "json");
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function notificationEnabled(expression: string, settings: Record<string, unknown>): boolean {
+  if (!expression) return true;
+  const template = expression.includes("{{") ? expression : `{{${expression}}}`;
+  const value = interpolate(template, {}, settings).trim().toLowerCase();
+  return Boolean(value) && !["false", "0", "no", "off"].includes(value);
 }
 
 async function requirePluginAdmin(c: Context<AppEnv>): Promise<void> {
@@ -88,26 +111,72 @@ async function runD1(
   }
   const where = { ...handler.where };
   const whereKeys = Object.keys(where).filter((key) => /^[a-z][a-z0-9_]*$/.test(key));
-  const whereSql = whereKeys.length ? ` WHERE ${whereKeys.map((key) => `${key} = ?`).join(" AND ")}` : "";
-  // Resolve :param placeholders in where values from request body (e.g. :id from URL path)
-  const whereValues = whereKeys.map((key) => {
-    const value = where[key] ?? "";
-    if (typeof value === "string" && value.startsWith(":") && body[value.slice(1)] !== undefined) {
-      return body[value.slice(1)];
+  // Values may be literals, `:param` (resolved from the request body/query) or
+  // `?:param` (resolved when present, omitted when absent).
+  const whereEntries: Array<{ key: string; value: unknown }> = [];
+  for (const key of whereKeys) {
+    const raw = where[key] ?? "";
+    let optional = false;
+    let token = raw;
+    if (typeof token === "string" && token.startsWith("?:")) {
+      optional = true;
+      token = token.slice(2);
     }
-    return value;
-  });
+    let value: unknown = token;
+    if (typeof token === "string" && token.startsWith(":")) {
+      const fromBody = body[token.slice(1)];
+      if (fromBody !== undefined && fromBody !== "") value = fromBody;
+      else if (optional) continue;
+    }
+    whereEntries.push({ key, value });
+  }
+  const whereSql = whereEntries.length ? ` WHERE ${whereEntries.map((entry) => `${entry.key} = ?`).join(" AND ")}` : "";
+  const whereValues = whereEntries.map((entry) => entry.value);
 
   if (handler.operation === "select") {
     const columns = handler.columns.filter((column) => /^[a-z][a-z0-9_]*$/.test(column));
-    const order = handler.orderBy ? ` ORDER BY ${handler.orderBy}` : "";
+    const conditions = whereEntries.map((entry) => `${entry.key} = ?`);
+    const params: unknown[] = [...whereValues];
+    const q = typeof body.q === "string" ? body.q.trim().slice(0, 200) : "";
+    const searchColumns = handler.searchColumns.filter((column) => /^[a-z][a-z0-9_]*$/.test(column));
+    if (q && searchColumns.length) {
+      conditions.push(`(${searchColumns.map((column) => `${column} LIKE ?`).join(" OR ")})`);
+      for (const _column of searchColumns) params.push(`%${q}%`);
+    }
+    const filterSql = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+
+    let order = handler.orderBy ? ` ORDER BY ${handler.orderBy}` : "";
+    const requestedSort = typeof body.sort === "string" ? body.sort : "";
+    if (requestedSort && handler.sortableColumns.includes(requestedSort)) {
+      const direction = String(body.dir ?? "").toLowerCase() === "asc" ? "ASC" : "DESC";
+      order = ` ORDER BY ${requestedSort} ${direction}`;
+    }
+
+    const maxLimit = Math.min(handler.limit, 500);
+    const requestedLimit = Number(body.limit);
+    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.min(Math.floor(requestedLimit), maxLimit)
+      : maxLimit;
+    const requestedOffset = Number(body.offset);
+    const offset = Number.isFinite(requestedOffset) && requestedOffset > 0
+      ? Math.min(Math.floor(requestedOffset), 1_000_000)
+      : 0;
+
     const rows = await all<Record<string, unknown>>(
       c.env.DB,
-      `SELECT ${columns.length ? columns.join(", ") : "*"} FROM ${handler.table}${whereSql}${order} LIMIT ?`,
-      ...whereValues,
-      Math.min(handler.limit, 500),
+      `SELECT ${columns.length ? columns.join(", ") : "*"} FROM ${handler.table}${filterSql}${order} LIMIT ? OFFSET ?`,
+      ...params,
+      limit,
+      offset,
     );
-    return { rows };
+    const wantsTotal = body.withTotal === "1" || body.withTotal === 1 || body.withTotal === true;
+    if (!wantsTotal) return { rows };
+    const total = await first<{ count: number }>(
+      c.env.DB,
+      `SELECT COUNT(*) AS count FROM ${handler.table}${filterSql}`,
+      ...params,
+    );
+    return { rows, total: total?.count ?? rows.length, limit, offset };
   }
 
   if (handler.operation === "insert") {
@@ -134,7 +203,7 @@ async function runD1(
   }
 
   if (handler.operation === "update") {
-    if (!whereKeys.length) throw new AppError(400, "plugin_request", "An update requires a WHERE clause");
+    if (!whereEntries.length) throw new AppError(400, "plugin_request", "An update requires a WHERE clause");
     const values: Record<string, unknown> = { ...handler.values };
     for (const [key, value] of Object.entries(body)) {
       if (handler.fields.length && !handler.fields.includes(key)) continue;
@@ -153,7 +222,7 @@ async function runD1(
     return { updated: result.meta.changes ?? 0 };
   }
 
-  if (!whereKeys.length) throw new AppError(400, "plugin_request", "A delete requires a WHERE clause");
+  if (!whereEntries.length) throw new AppError(400, "plugin_request", "A delete requires a WHERE clause");
   const result = await run(c.env.DB, `DELETE FROM ${handler.table}${whereSql}`, ...whereValues);
   return { deleted: result.meta.changes ?? 0 };
 }
@@ -242,7 +311,12 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
       return ok(c, { saved: true });
     }
     case "email": {
-      const to = interpolate(handler.to, body).trim();
+      const settings = await pluginSettingsValue(c.env, slug);
+      if (!notificationEnabled(handler.enabledWhen, settings)) {
+        return ok(c, { skipped: true, reason: "disabled" });
+      }
+      const to = interpolate(handler.to, body, settings).trim();
+      if (!to) return ok(c, { skipped: true, reason: "no_recipient" });
       if (!isSingleEmailAddress(to)) {
         throw new AppError(400, "plugin_invalid_recipient", "The email recipient is not a single valid address");
       }
@@ -252,21 +326,32 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
       if (!emailLimit.allowed) {
         throw new AppError(429, "rate_limited", `Try again in ${emailLimit.retryAfter} seconds`);
       }
+      const replyTo = interpolate(handler.replyTo, body, settings).trim();
       const result = await sendEmail(c.env, {
         to,
-        subject: sanitizeMailHeader(interpolate(handler.subject, body), 240) || "Plugin notification",
-        html: interpolate(handler.html, body),
+        subject: sanitizeMailHeader(interpolate(handler.subject, body, settings), 240) || "Plugin notification",
+        html: interpolate(handler.html, body, settings),
+        ...(isSingleEmailAddress(replyTo) ? { replyTo } : {}),
         kind: `plugin:${slug}`,
       });
       if (!result.ok) throw new AppError(502, "email_failed", result.error ?? "Email failed");
       return ok(c, { sent: true });
     }
     case "webhook": {
+      const settings = await pluginSettingsValue(c.env, slug);
+      if (!notificationEnabled(handler.enabledWhen, settings)) {
+        return ok(c, { skipped: true, reason: "disabled" });
+      }
+      const url = interpolate(handler.url, body, settings).trim();
+      if (!url) return ok(c, { skipped: true, reason: "no_url" });
+      if (!/^https:\/\//i.test(url)) {
+        throw new AppError(400, "plugin_request", "Webhook URL must start with https://");
+      }
       const payload = JSON.stringify({ ...handler.body, ...body, plugin: slug });
       if (payload.length > 256 * 1024) {
         throw new AppError(413, "too_large", "The webhook payload exceeds 256 KB");
       }
-      const response = await fetchOutbound(interpolate(handler.url, body), {
+      const response = await fetchOutbound(url, {
         method: "POST",
         headers: { "content-type": "application/json", "user-agent": `CFPress-Plugin/${slug}` },
         body: payload,

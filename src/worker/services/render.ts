@@ -281,14 +281,22 @@ async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origi
   return body;
 }
 
-function findPluginShortcode(plugins: PluginManifestView[], key: string): { plugin: PluginManifestView; shortcode: PluginManifestView["shortcodes"][number] } | null {
-  const [slugPart, shortcodePart] = key.split("/");
+function findPluginShortcode(
+  plugins: PluginManifestView[],
+  key: string,
+): { plugin: PluginManifestView; shortcode: PluginManifestView["shortcodes"][number]; arg: string } | null {
+  const slash = key.indexOf("/");
+  const slugPart = slash === -1 ? key : key.slice(0, slash);
+  const rest = slash === -1 ? "" : key.slice(slash + 1);
+  const colon = rest.indexOf(":");
+  const shortcodePart = colon === -1 ? rest : rest.slice(0, colon);
+  const arg = colon === -1 ? "" : rest.slice(colon + 1);
   const plugin = plugins.find((candidate) => candidate.slug === slugPart);
   if (!plugin) return null;
   const shortcode = shortcodePart
     ? plugin.shortcodes.find((candidate) => candidate.name === shortcodePart)
     : plugin.shortcodes[0];
-  return shortcode ? { plugin, shortcode } : null;
+  return shortcode ? { plugin, shortcode, arg } : null;
 }
 
 async function resolveTags(state: RenderState, html: string, depth = 0): Promise<string> {
@@ -357,7 +365,13 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         }
         if (match.shortcode.css) state.css.push(match.shortcode.css);
         if (match.shortcode.js) state.scripts.push(match.shortcode.js);
-        output += await resolveTags(state, match.shortcode.html, depth + 1);
+        // `{{plugin.arg}}` carries the optional per-form argument, e.g.
+        // `{{plugin:cn-form/form:newsletter}}` → "newsletter". Empty when omitted.
+        const shortcodeHtml = match.shortcode.html.replace(
+          /\{\{\s*plugin\.arg\s*\}\}/g,
+          escapeAttribute(match.arg),
+        );
+        output += await resolveTags(state, shortcodeHtml, depth + 1);
         break;
       }
     }
