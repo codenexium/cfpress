@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { aiBuildOptionsSchema } from "../src/shared/schemas";
+import { completePrompt } from "../src/worker/services/ai";
+import { DEFAULT_AI_MODEL } from "../src/shared/constants";
+import type { Env } from "../src/worker/env";
 import {
   deriveBuildSteps,
   normalizeBuildPlan,
@@ -170,5 +173,86 @@ describe("AI builder tag validation", () => {
     expect(planCounts(plan)).toEqual(
       expect.objectContaining({ pages: 2, images: 2, components: plan.components.length }),
     );
+  });
+});
+
+
+describe("Generic AI completion", () => {
+  function fakeEnv(response: string) {
+    const writes: Array<{ sql: string; bindings: unknown[] }> = [];
+    const db = {
+      prepare(sql: string) {
+        const record = { sql, bindings: [] as unknown[] };
+        return {
+          bind(...bindings: unknown[]) {
+            record.bindings = bindings;
+            return this;
+          },
+          async first<T>() {
+            if (/SELECT value FROM settings/.test(sql)) {
+              return {
+                value: JSON.stringify({
+                  provider: "workers-ai",
+                  model: DEFAULT_AI_MODEL,
+                  apiKey: "",
+                  baseUrl: "",
+                  systemPrompt: "Site system prompt",
+                }),
+              } as T;
+            }
+            return null;
+          },
+          async run() {
+            writes.push(record);
+            return { success: true, meta: {} };
+          },
+          async all() {
+            return { results: [] };
+          },
+        };
+      },
+    } as unknown as D1Database;
+    const env = {
+      DB: db,
+      AI: {
+        async run() {
+          return { response };
+        },
+      },
+    } as unknown as Env;
+    return { env, writes };
+  }
+
+  it("parses JSON from fenced model output and records the generation", async () => {
+    const { env, writes } = fakeEnv('```json\n{"name":"Contact","fields":[{"name":"email"}]}\n```');
+    const result = await completePrompt(env, {
+      prompt: "Build a contact form",
+      mode: "json",
+      maxTokens: 500,
+    });
+
+    expect(result.json).toEqual({ name: "Contact", fields: [{ name: "email" }] });
+    expect(result.text).toContain("Contact");
+    const insert = writes.find((write) => write.sql.includes("ai_generations"));
+    expect(insert).toBeTruthy();
+    expect(insert!.sql).toContain("'succeeded'");
+    expect(insert!.bindings).toContain("completion-json");
+  });
+
+  it("returns plain text without attempting JSON parsing", async () => {
+    const { env } = fakeEnv("A short tagline");
+    const result = await completePrompt(env, { prompt: "Write a tagline", mode: "text" });
+
+    expect(result.text).toBe("A short tagline");
+    expect(result.json).toBeNull();
+  });
+
+  it("rejects malformed JSON and records the failure", async () => {
+    const { env, writes } = fakeEnv("not json at all");
+    await expect(completePrompt(env, { prompt: "Return JSON", mode: "json" })).rejects.toThrow(/valid JSON/);
+
+    const insert = writes.find((write) => write.sql.includes("ai_generations"));
+    expect(insert).toBeTruthy();
+    expect(insert!.sql).toContain("'failed'");
   });
 });

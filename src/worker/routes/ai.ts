@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../env";
 import type { ComponentRow, PageRow } from "../../shared/types";
-import { aiGenerateSchema } from "../../shared/schemas";
+import { aiCompleteSchema, aiGenerateSchema } from "../../shared/schemas";
 import { AI_PROVIDERS, RESERVED_PATHS, RESERVED_SLUGS } from "../../shared/constants";
 import { z } from "zod";
 import { all, first, logActivity, now, run } from "../db/client";
@@ -9,7 +9,8 @@ import { AppError, ok } from "../lib/response";
 import { randomId, sha256Hex } from "../lib/crypto";
 import { requestIp } from "../services/auth";
 import { assertScope } from "../services/auth";
-import { generateArtifact, type GenerateResult } from "../services/ai";
+import { rateLimit } from "../lib/rate-limit";
+import { completePrompt, generateArtifact, type GenerateResult } from "../services/ai";
 import { listAiModels } from "../services/model-catalog";
 import { installPlugin } from "../services/plugins";
 
@@ -136,6 +137,44 @@ export function registerAiRoutes(app: Hono<AppEnv>): void {
     assertScope(c, "ai:generate");
     const provider = z.enum(AI_PROVIDERS).parse(c.req.query("provider") ?? "workers-ai");
     return ok(c, await listAiModels(c.env, provider, c.req.query("refresh") === "1"));
+  });
+
+  app.post("/api/admin/ai/complete", async (c) => {
+    assertScope(c, "ai:generate");
+    const user = c.get("user");
+    const limit = await rateLimit(c.env, `ai:complete:${user?.id ?? requestIp(c)}`, 30, 10 * 60);
+    if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
+    const input = aiCompleteSchema.parse(await c.req.json());
+    const result = await completePrompt(c.env, {
+      prompt: input.prompt,
+      ...(input.system ? { system: input.system } : {}),
+      mode: input.mode,
+      context: input.context as Record<string, unknown>,
+      ...(input.provider ? { provider: input.provider } : {}),
+      ...(input.model ? { model: input.model } : {}),
+      ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
+      ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+      kind: input.kind ?? (input.mode === "json" ? "completion-json" : "completion-text"),
+      createdBy: user?.id ?? null,
+    });
+    await logActivity(c.env, {
+      actorId: user?.id ?? null,
+      actorEmail: user?.email ?? "system",
+      action: "ai.complete",
+      entityType: "ai_generation",
+      entityId: result.generationId,
+      detail: { provider: result.provider, model: result.model, mode: input.mode, kind: input.kind ?? "" },
+      ip: requestIp(c),
+    });
+    return ok(c, {
+      generationId: result.generationId,
+      provider: result.provider,
+      model: result.model,
+      text: result.text,
+      json: result.json,
+      tokensIn: result.tokensIn,
+      tokensOut: result.tokensOut,
+    });
   });
 
   app.post("/api/admin/ai/generate", async (c) => {

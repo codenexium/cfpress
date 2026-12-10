@@ -220,4 +220,61 @@ describe("plugin SQL validation", () => {
       }),
     ).toThrow(AppError);
   });
+
+  it("accepts an ai endpoint handler with JSON mode defaults", () => {
+    const result = validatePlugin({
+      ...BASE_MANIFEST,
+      endpoints: [
+        {
+          method: "POST",
+          path: "/draft",
+          auth: "admin",
+          handler: {
+            type: "ai",
+            prompt: "Write a thank-you note for {{name}}",
+            system: "You are a copywriter.",
+          },
+        },
+      ],
+    });
+    const handler = result.manifest.endpoints[0]?.handler;
+    expect(handler?.type).toBe("ai");
+    if (handler?.type === "ai") {
+      expect(handler.mode).toBe("json");
+      expect(handler.maxTokens).toBe(2048);
+      expect(handler.temperature).toBe(0.2);
+      expect(handler.prompt).toContain("{{name}}");
+    }
+  });
+
+  it("rejects an ai endpoint handler with an empty prompt", () => {
+    expect(() =>
+      validatePlugin({
+        ...BASE_MANIFEST,
+        endpoints: [
+          {
+            method: "POST",
+            path: "/draft",
+            handler: { type: "ai", prompt: "" },
+          },
+        ],
+      }),
+    ).toThrow(/prompt/);
+  });
+
+  it("rejects a public ai endpoint handler", () => {
+    expect(() =>
+      validatePlugin({
+        ...BASE_MANIFEST,
+        endpoints: [
+          {
+            method: "POST",
+            path: "/draft",
+            auth: "public",
+            handler: { type: "ai", prompt: "Write a summary" },
+          },
+        ],
+      }),
+    ).toThrow(/auth/);
+  });
 });

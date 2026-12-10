@@ -20,6 +20,7 @@ import {
   verifyLicense,
 } from "../services/plugins";
 import { sendEmail } from "../services/email";
+import { completePrompt } from "../services/ai";
 
 function pluginView(row: {
   id: string;
@@ -281,7 +282,7 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
   if (!matched) throw new AppError(404, "plugin_endpoint_not_found", "Plugin endpoint not found");
   const { endpoint, params } = matched;
 
-  if (endpoint.auth === "admin") await requirePluginAdmin(c);
+  if (endpoint.auth === "admin" || endpoint.handler.type === "ai") await requirePluginAdmin(c);
 
   const limit = await rateLimit(c.env, `plugin:${slug}:${requestIp(c)}`, 60, 60);
   if (!limit.allowed) throw new AppError(429, "rate_limited", `Try again in ${limit.retryAfter} seconds`);
@@ -362,6 +363,34 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
     }
     case "turnstile":
       return ok(c, { success: true });
+    case "ai": {
+      const settings = await pluginSettingsValue(c.env, slug);
+      const aiLimit = await rateLimit(c.env, `plugin-ai:${slug}:${requestIp(c)}`, 10, 10 * 60);
+      if (!aiLimit.allowed) {
+        throw new AppError(429, "rate_limited", `Try again in ${aiLimit.retryAfter} seconds`);
+      }
+      const prompt = interpolate(handler.prompt, body, settings).trim();
+      if (!prompt) throw new AppError(400, "plugin_request", "The AI prompt is empty");
+      const system = handler.system ? interpolate(handler.system, body, settings) : "";
+      const result = await completePrompt(c.env, {
+        prompt,
+        ...(system ? { system } : {}),
+        mode: handler.mode,
+        maxTokens: handler.maxTokens,
+        temperature: handler.temperature,
+        kind: `plugin:${slug}`,
+        createdBy: c.get("user")?.id ?? null,
+      });
+      return ok(c, {
+        generationId: result.generationId,
+        provider: result.provider,
+        model: result.model,
+        text: result.text,
+        json: result.json,
+        tokensIn: result.tokensIn,
+        tokensOut: result.tokensOut,
+      });
+    }
     case "response":
       return ok(c, handler.body);
   }

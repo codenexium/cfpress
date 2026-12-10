@@ -142,6 +142,26 @@ Handlers (simplified):
 - Loopback, private, `.local`/`.internal` suffixed hosts, IP literals, and URLs with embedded credentials are refused.
 - Redirects are checked hop by hop; responses are not buffered.
 
+### AI
+
+AI handlers run a prompt through the site's configured AI provider (Settings → AI). The provider API key never reaches the plugin or the browser.
+
+```json
+{
+  "type": "ai",
+  "prompt": "Summarize this enquiry for the owner: {{message}}",
+  "system": "You are a concise assistant.",
+  "mode": "json",
+  "maxTokens": 2048,
+  "temperature": 0.2
+}
+```
+
+- `prompt` and `system` may contain `{{field}}` / `{{settings.*}}` templates.
+- `mode` is `"json"` (default) or `"text"`. JSON responses are parsed and returned as `json`; malformed JSON fails the request.
+- AI endpoints must use `"auth": "admin"`. Calls are rate-limited to 10 per 10 minutes per IP, on top of the endpoint limit.
+- Results are logged to `ai_generations` with the plugin slug as the kind, so AI usage stays auditable.
+
 ### Customer accounts
 
 If a plugin needs customers or members to log in, do not create them in the core `users` table. Run a standalone identity/session service (or keep read-only customer records in `plg_*` tables) and call it from the plugin. The declarative runtime deliberately cannot mint CFPress sessions for non-owner identities.
@@ -150,6 +170,28 @@ If a plugin needs customers or members to log in, do not create them in the core
 
 - `schema`: Auto-generates a form from `fields`. Submits to `submitEndpoint`.
 - `iframe`: Loads an external URL (for complex admin UIs).
+
+### AI completion API for plugin admin UIs
+
+Same-origin plugin admin UIs can call the host's generic completion endpoint directly instead of declaring an endpoint:
+
+```
+POST /api/admin/ai/complete
+x-cfpress-csrf: <session csrf>
+```
+
+```json
+{
+  "prompt": "Draft a contact form for a wedding photographer",
+  "system": "Return JSON only.",
+  "mode": "json",
+  "kind": "plugin:cn-form",
+  "maxTokens": 1600,
+  "temperature": 0.2
+}
+```
+
+The response includes `text`, parsed `json`, `provider`, `model`, and token counts. `kind` is optional and labels the row in `ai_generations` (for example `plugin:cn-form`). The call uses the owner's active session and is rate-limited to 30 requests per 10 minutes per user. Use this when the plugin needs to review or edit AI output in the browser before saving; use an `ai` endpoint handler when the call belongs on the server.
 
 ## Marketplace Verification Contract
 

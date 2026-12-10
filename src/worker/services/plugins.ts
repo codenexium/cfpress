@@ -111,6 +111,12 @@ export function validatePlugin(manifestInput: unknown): ValidatedPlugin {
   }
 
   for (const endpoint of manifest.endpoints) {
+    // AI runs on the site owner's provider account, so plugin endpoints that
+    // call a model must be admin-only. This keeps a plugin from silently
+    // turning the configured provider into a public, billable proxy.
+    if (endpoint.handler.type === "ai" && endpoint.auth !== "admin") {
+      throw new AppError(400, "plugin_ai_auth", 'AI endpoints must declare auth: "admin"');
+    }
     if (endpoint.handler.type === "d1") {
       if (!IDENTIFIER.test(endpoint.handler.table) || !endpoint.handler.table.startsWith(tablePrefix)) {
         throw new AppError(400, "plugin_sql_prefix", `D1 endpoint table must start with ${tablePrefix}`);

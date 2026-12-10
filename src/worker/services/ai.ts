@@ -777,6 +777,151 @@ export async function generateImageDataUrl(
   return result.artifact.value;
 }
 
+export interface AiCompletionInput {
+  prompt: string;
+  system?: string;
+  mode?: "text" | "json";
+  context?: Record<string, unknown>;
+  provider?: AiProvider;
+  model?: string;
+  maxTokens?: number;
+  temperature?: number;
+  kind?: string;
+  createdBy?: string | null;
+}
+
+export interface AiCompletionResult {
+  generationId: string;
+  provider: AiProvider;
+  model: string;
+  text: string;
+  json: unknown;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+function extractJsonValue(text: string): unknown {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidate = (fenced?.[1] ?? text).trim();
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    // Try object
+    const oStart = candidate.indexOf("{");
+    const oEnd = candidate.lastIndexOf("}");
+    if (oStart >= 0 && oEnd > oStart) {
+      try { return JSON.parse(candidate.slice(oStart, oEnd + 1)); } catch { /* fall through */ }
+    }
+    // Try array
+    const aStart = candidate.indexOf("[");
+    const aEnd = candidate.lastIndexOf("]");
+    if (aStart >= 0 && aEnd > aStart) {
+      try { return JSON.parse(candidate.slice(aStart, aEnd + 1)); } catch { /* fall through */ }
+    }
+    throw new AppError(502, "ai_invalid_json", "The AI response was not valid JSON");
+  }
+}
+
+export async function completePrompt(env: Env, input: AiCompletionInput): Promise<AiCompletionResult> {
+  const config = await getAiConfig(env);
+  const provider = input.provider ?? config.provider;
+  const model = input.model ?? config.model;
+  const effective: AiConfig = { ...config, provider, model };
+  const mode = input.mode ?? "text";
+  const kind = (input.kind ?? (mode === "json" ? "completion-json" : "completion")).slice(0, 80);
+  const maxTokens = Math.min(Math.max(input.maxTokens ?? 2048, 1), 8192);
+  const temperature = Math.min(Math.max(input.temperature ?? (mode === "json" ? 0.2 : 0.6), 0), 2);
+
+  const systemParts = [
+    // A caller with a task-specific prompt owns the system message. The site's
+    // configured prompt is the default for callers that do not supply one.
+    input.system?.trim() || config.systemPrompt?.trim() || "You are a helpful assistant.",
+    mode === "json"
+      ? "Reply with a single JSON value and nothing else. Do not wrap it in markdown fences or prose."
+      : "",
+  ].filter(Boolean);
+  const systemPrompt = systemParts.join("\n\n").slice(0, 12_000);
+
+  const context = input.context && Object.keys(input.context).length
+    ? `Context (JSON):\n${JSON.stringify(input.context).slice(0, 40_000)}`
+    : "";
+  const userPrompt = [input.prompt, context].filter(Boolean).join("\n\n").slice(0, 16_000);
+
+  const generationId = randomId("aig");
+  const started = now();
+  let result: AiChatResult;
+  try {
+    result = await chat(env, effective, [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ], { maxTokens, temperature });
+  } catch (error) {
+    await run(
+      env.DB,
+      `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, error, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, '{}', 'failed', ?, ?, ?)`,
+      generationId,
+      provider,
+      model,
+      kind,
+      input.prompt.slice(0, 12_000),
+      error instanceof Error ? error.message.slice(0, 2000) : String(error).slice(0, 2000),
+      input.createdBy ?? null,
+      started,
+    );
+    throw error;
+  }
+
+  let json: unknown = null;
+  if (mode === "json") {
+    try {
+      json = extractJsonValue(result.text);
+    } catch (error) {
+      await run(
+        env.DB,
+        `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, error, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?)`,
+        generationId,
+        result.provider,
+        result.model,
+        kind,
+        input.prompt.slice(0, 12_000),
+        JSON.stringify({ raw: result.text.slice(0, 20_000) }),
+        error instanceof Error ? error.message.slice(0, 2000) : "Invalid JSON",
+        input.createdBy ?? null,
+        started,
+      );
+      throw error;
+    }
+  }
+
+  await run(
+    env.DB,
+    `INSERT INTO ai_generations (id, provider, model, kind, prompt, result, status, tokens_in, tokens_out, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, ?)`,
+    generationId,
+    result.provider,
+    result.model,
+    kind,
+    input.prompt.slice(0, 12_000),
+    JSON.stringify(mode === "json" ? json : { text: result.text.slice(0, 50_000) }).slice(0, 100_000),
+    result.tokensIn,
+    result.tokensOut,
+    input.createdBy ?? null,
+    started,
+  );
+
+  return {
+    generationId,
+    provider: result.provider,
+    model: result.model,
+    text: result.text,
+    json,
+    tokensIn: result.tokensIn,
+    tokensOut: result.tokensOut,
+  };
+}
+
 export async function generateArtifact(env: Env, input: GenerateInput): Promise<GenerateResult> {
   if (input.kind === "image") {
     return generateImage(env, input);

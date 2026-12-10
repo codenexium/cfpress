@@ -329,6 +329,19 @@ export const aiGenerateSchema = z.object({
   model: z.string().max(200).optional(),
 });
 
+export const aiCompleteSchema = z.object({
+  prompt: z.string().min(1).max(12_000),
+  system: z.string().max(8_000).optional(),
+  mode: z.enum(["text", "json"]).default("text"),
+  context: z.record(z.string(), z.unknown()).default({}),
+  // Optional caller label for the ai_generations audit log, e.g. "plugin:cn-form".
+  kind: z.string().min(1).max(60).regex(/^[a-z0-9:_-]+$/).optional(),
+  provider: z.enum(AI_PROVIDERS).optional(),
+  model: z.string().max(200).optional(),
+  maxTokens: z.coerce.number().int().min(1).max(8_192).optional(),
+  temperature: z.coerce.number().min(0).max(2).optional(),
+});
+
 export const aiBuildOptionsSchema = z.object({
   images: z.boolean().default(true),
   blog: z.boolean().default(true),
@@ -416,6 +429,14 @@ export const pluginEndpointSchema = z.object({
       z.object({
         type: z.literal("turnstile"),
         verifyUrl: z.string().url().max(2048).default("https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+      }),
+      z.object({
+        type: z.literal("ai"),
+        prompt: z.string().min(1).max(12_000),
+        system: z.string().max(8_000).default(""),
+        mode: z.enum(["text", "json"]).default("json"),
+        maxTokens: z.coerce.number().int().min(1).max(4_096).default(2_048),
+        temperature: z.coerce.number().min(0).max(2).default(0.2),
       }),
       z.object({
         type: z.literal("response"),

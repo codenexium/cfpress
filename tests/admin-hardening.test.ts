@@ -232,4 +232,21 @@ describe("Admin hardening", () => {
     });
     expect(allowed.status).toBe(200);
   });
+
+  it("AI completion is session-gated and validates input before calling a provider", async () => {
+    const anonymous = await SELF.fetch("http://localhost/api/admin/ai/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "Write a tagline" }),
+    });
+    expect(anonymous.status).toBe(401);
+
+    const invalid = await SELF.fetch("http://localhost/api/admin/ai/complete", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ prompt: "" }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(((await invalid.json()) as { error: { code: string } }).error.code).toBe("validation_error");
+  });
 });
