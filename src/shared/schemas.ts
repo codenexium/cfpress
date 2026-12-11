@@ -384,7 +384,7 @@ export const pluginEndpointSchema = z.object({
     .discriminatedUnion("type", [
       z.object({
         type: z.literal("d1"),
-        operation: z.enum(["select", "insert", "update", "delete"]),
+        operation: z.enum(["select", "insert", "insertMany", "update", "delete"]),
         table: z.string(),
         columns: z.array(z.string()).max(50).default([]),
         where: z.record(z.string(), z.string()).default({}),
@@ -398,6 +398,15 @@ export const pluginEndpointSchema = z.object({
         // may only name columns declared here.
         searchColumns: z.array(z.string()).max(20).default([]),
         sortableColumns: z.array(z.string()).max(20).default([]),
+        // Bulk inserts (`insertMany`) execute one statement per row in a single
+        // D1 batch. Rows are supplied in the request body (`rows`).
+        maxRows: z.coerce.number().int().min(1).max(500).default(100),
+        // `INSERT OR IGNORE` for bulk imports: rows that collide with an existing
+        // UNIQUE value are skipped instead of failing the whole batch.
+        ignoreConflicts: z.boolean().default(false),
+        // Import/restore endpoints may need to preserve primary keys and
+        // timestamps. This is only allowed for admin endpoints.
+        allowSystemColumns: z.boolean().default(false),
       }),
       z.object({
         type: z.literal("kv"),

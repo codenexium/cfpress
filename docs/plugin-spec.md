@@ -112,7 +112,7 @@ Handlers (simplified):
 ```json
 {
   "type": "d1",
-  "operation": "select|insert|update|delete",
+  "operation": "select|insert|insertMany|update|delete",
   "table": "plg_<slug>_items",
   "where": { "id": "?param" },
   "fields": ["name", "email"],
@@ -126,6 +126,27 @@ Handlers (simplified):
 - `where` and `values` are taken from the manifest, not the request.
 - On `insert`/`update`, the request body may only write columns listed in `fields`. When `fields` is omitted (legacy manifests) any identifier-shaped body key is accepted. `id`, `created_at`, and `updated_at` are never writable.
 - Use `fields` for every new plugin; it keeps a public form from writing columns it should not control.
+
+### D1 bulk inserts
+
+`insertMany` writes many rows in one D1 batch. The request body carries `rows`, an array of objects whose keys are filtered by the same `fields` allowlist:
+
+```json
+{
+  "type": "d1",
+  "operation": "insertMany",
+  "table": "plg_<slug>_items",
+  "fields": ["name", "email", "created_at"],
+  "maxRows": 200,
+  "ignoreConflicts": true,
+  "allowSystemColumns": true,
+  "auth": "admin"
+}
+```
+
+- `rows` is capped at `maxRows` (default 100, max 500). The whole batch is one statement round trip, so imports are far cheaper than one request per row.
+- `ignoreConflicts` uses `INSERT OR IGNORE`: rows that collide with an existing `UNIQUE` value are skipped. The response reports `{ inserted, skipped, rows }`.
+- `allowSystemColumns` makes `id`, `created_at`, and `updated_at` writable so imports and restores can preserve identity and dates. It requires `auth: "admin"` and is refused at install time otherwise.
 
 ### KV
 

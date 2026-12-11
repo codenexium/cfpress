@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitSqlStatements, validatePlugin } from "../src/worker/services/plugins";
+import { runD1 } from "../src/worker/routes/plugins";
 import { AppError } from "../src/worker/lib/response";
 
 const BASE_MANIFEST = {
@@ -221,6 +222,60 @@ describe("plugin SQL validation", () => {
     ).toThrow(AppError);
   });
 
+  it("accepts a D1 bulk insert with system columns for an admin endpoint", () => {
+    const result = validatePlugin({
+      ...BASE_MANIFEST,
+      schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id TEXT PRIMARY KEY, name TEXT, created_at INTEGER);",
+      endpoints: [
+        {
+          method: "POST",
+          path: "/import",
+          auth: "admin",
+          handler: {
+            type: "d1",
+            operation: "insertMany",
+            table: "plg_testimonials_items",
+            fields: ["id", "name", "created_at"],
+            maxRows: 200,
+            ignoreConflicts: true,
+            allowSystemColumns: true,
+          },
+        },
+      ],
+    });
+    const handler = result.manifest.endpoints[0]?.handler;
+    expect(handler?.type).toBe("d1");
+    if (handler?.type === "d1") {
+      expect(handler.operation).toBe("insertMany");
+      expect(handler.allowSystemColumns).toBe(true);
+      expect(handler.ignoreConflicts).toBe(true);
+      expect(handler.maxRows).toBe(200);
+    }
+  });
+
+  it("rejects system columns on a public D1 endpoint", () => {
+    expect(() =>
+      validatePlugin({
+        ...BASE_MANIFEST,
+        schemaSql: "CREATE TABLE IF NOT EXISTS plg_testimonials_items (id TEXT, name TEXT);",
+        endpoints: [
+          {
+            method: "POST",
+            path: "/import",
+            auth: "public",
+            handler: {
+              type: "d1",
+              operation: "insertMany",
+              table: "plg_testimonials_items",
+              fields: ["id", "name"],
+              allowSystemColumns: true,
+            },
+          },
+        ],
+      }),
+    ).toThrow(/allowSystemColumns/);
+  });
+
   it("accepts an ai endpoint handler with JSON mode defaults", () => {
     const result = validatePlugin({
       ...BASE_MANIFEST,
@@ -276,5 +331,99 @@ describe("plugin SQL validation", () => {
         ],
       }),
     ).toThrow(/auth/);
+  });
+});
+
+describe("plugin D1 bulk inserts", () => {
+  class FakeStatement {
+    sql: string;
+    values: unknown[] = [];
+    constructor(sql: string) {
+      this.sql = sql;
+    }
+    bind(...values: unknown[]) {
+      this.values = values;
+      return this;
+    }
+  }
+
+  class FakeDb {
+    statements: FakeStatement[] = [];
+    prepare(sql: string) {
+      return new FakeStatement(sql);
+    }
+    async batch(statements: FakeStatement[]) {
+      this.statements.push(...statements);
+      return statements.map(() => ({ meta: { changes: 1 } }));
+    }
+  }
+
+  const handler = {
+    type: "d1" as const,
+    operation: "insertMany" as const,
+    table: "plg_testimonials_items",
+    columns: [],
+    where: {},
+    values: {},
+    fields: ["id", "name", "created_at"],
+    limit: 1,
+    orderBy: "",
+    searchColumns: [],
+    sortableColumns: [],
+    maxRows: 2,
+    ignoreConflicts: true,
+    allowSystemColumns: true,
+  };
+
+  const context = (db: FakeDb, signedIn: boolean) =>
+    ({
+      env: { DB: db },
+      get: (key: string) => (key === "user" && signedIn ? { id: "user_1" } : null),
+    }) as never;
+
+  it("preserves ids and timestamps for an admin import", async () => {
+    const db = new FakeDb();
+    const result = await runD1(context(db, true), "testimonials", handler, {
+      rows: [
+        { id: "row_1", name: "First", created_at: 1700000000000, ignored: "nope" },
+        { id: "row_2", name: "Second", created_at: 1700000001000 },
+      ],
+    });
+    expect(result).toEqual({ inserted: 2, skipped: 0, rows: 2 });
+    expect(db.statements).toHaveLength(2);
+    expect(db.statements[0]?.sql).toBe(
+      "INSERT OR IGNORE INTO plg_testimonials_items (id, name, created_at) VALUES (?, ?, ?)",
+    );
+    expect(db.statements[0]?.values).toEqual(["row_1", "First", 1700000000000]);
+    expect(db.statements[1]?.values).toEqual(["row_2", "Second", 1700000001000]);
+  });
+
+  it("drops system columns when the caller is not signed in", async () => {
+    const db = new FakeDb();
+    await runD1(context(db, false), "testimonials", handler, {
+      rows: [{ id: "row_1", name: "First", created_at: 1700000000000 }],
+    });
+    expect(db.statements[0]?.sql).toBe(
+      "INSERT OR IGNORE INTO plg_testimonials_items (name) VALUES (?)",
+    );
+    expect(db.statements[0]?.values).toEqual(["First"]);
+  });
+
+  it("rejects rows that only contain system columns for anonymous callers", async () => {
+    const db = new FakeDb();
+    await expect(
+      runD1(context(db, false), "testimonials", handler, {
+        rows: [{ id: "row_1", created_at: 1700000000000 }],
+      }),
+    ).rejects.toThrow(/No values supplied/);
+  });
+
+  it("caps the number of rows per request", async () => {
+    const db = new FakeDb();
+    await expect(
+      runD1(context(db, true), "testimonials", handler, {
+        rows: [{ name: "a" }, { name: "b" }, { name: "c" }],
+      }),
+    ).rejects.toThrow(/At most 2 rows/);
   });
 });

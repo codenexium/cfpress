@@ -117,6 +117,11 @@ export function validatePlugin(manifestInput: unknown): ValidatedPlugin {
     if (endpoint.handler.type === "ai" && endpoint.auth !== "admin") {
       throw new AppError(400, "plugin_ai_auth", 'AI endpoints must declare auth: "admin"');
     }
+    // Writing primary keys or timestamps is only for admin-driven imports and
+    // restores; a public endpoint must never control row identity or ordering.
+    if (endpoint.handler.type === "d1" && endpoint.handler.allowSystemColumns && endpoint.auth !== "admin") {
+      throw new AppError(400, "plugin_system_columns_auth", 'D1 endpoints with allowSystemColumns must declare auth: "admin"');
+    }
     if (endpoint.handler.type === "d1") {
       if (!IDENTIFIER.test(endpoint.handler.table) || !endpoint.handler.table.startsWith(tablePrefix)) {
         throw new AppError(400, "plugin_sql_prefix", `D1 endpoint table must start with ${tablePrefix}`);

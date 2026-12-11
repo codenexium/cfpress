@@ -100,7 +100,7 @@ async function requirePluginAdmin(c: Context<AppEnv>): Promise<void> {
   throw new AppError(401, "unauthorized", "Sign in to access this plugin endpoint");
 }
 
-async function runD1(
+export async function runD1(
   c: Context<AppEnv>,
   slug: string,
   handler: Extract<PluginManifest["endpoints"][number]["handler"], { type: "d1" }>,
@@ -180,27 +180,66 @@ async function runD1(
     return { rows, total: total?.count ?? rows.length, limit, offset };
   }
 
-  if (handler.operation === "insert") {
-    const values: Record<string, unknown> = { ...handler.values };
-    for (const [key, value] of Object.entries(body)) {
-      // When a manifest declares `fields`, the request body may only write
-      // those columns. Values hard-coded in the manifest are always applied.
-      if (handler.fields.length && !handler.fields.includes(key)) continue;
-      values[key] = value;
+  if (handler.operation === "insert" || handler.operation === "insertMany") {
+    // System columns are writable only for admin endpoints that explicitly opt
+    // in (imports and restores). Validation enforces the auth rule; this guard
+    // keeps older/edge manifests honest at runtime.
+    const allowSystem = handler.allowSystemColumns && Boolean(c.get("user"));
+    const isSystemColumn = (key: string) => ["id", "created_at", "updated_at"].includes(key);
+
+    const rowValues = (row: Record<string, unknown>): Record<string, unknown> => {
+      const values: Record<string, unknown> = { ...handler.values };
+      for (const [key, value] of Object.entries(row)) {
+        // When a manifest declares `fields`, the request body may only write
+        // those columns. Values hard-coded in the manifest are always applied.
+        if (handler.fields.length && !handler.fields.includes(key)) continue;
+        values[key] = value;
+      }
+      const allowed = Object.keys(values).filter(
+        (key) =>
+          /^[a-z][a-z0-9_]*$/.test(key) &&
+          (allowSystem || !isSystemColumn(key)) &&
+          values[key] !== undefined,
+      );
+      if (!allowed.length) throw new AppError(400, "plugin_request", "No values supplied");
+      return { ...Object.fromEntries(allowed.map((key) => [key, values[key]])) };
+    };
+
+    if (handler.operation === "insert") {
+      const values = rowValues(body);
+      const keys = Object.keys(values);
+      const result = await run(
+        c.env.DB,
+        `INSERT INTO ${handler.table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`,
+        ...keys.map((key) => values[key]),
+      );
+      return { inserted: true, id: result.meta.last_row_id };
     }
-    const allowed = Object.keys(values).filter(
-      (key) =>
-        /^[a-z][a-z0-9_]*$/.test(key) &&
-        !["id", "created_at", "updated_at"].includes(key) &&
-        values[key] !== undefined,
-    );
-    if (!allowed.length) throw new AppError(400, "plugin_request", "No values supplied");
-    const result = await run(
-      c.env.DB,
-      `INSERT INTO ${handler.table} (${allowed.join(", ")}) VALUES (${allowed.map(() => "?").join(", ")})`,
-      ...allowed.map((key) => values[key]),
-    );
-    return { inserted: true, id: result.meta.last_row_id };
+
+    if (!Array.isArray(body.rows)) {
+      throw new AppError(400, "plugin_request", "Bulk inserts require a rows array");
+    }
+    if (body.rows.length > handler.maxRows) {
+      throw new AppError(400, "plugin_request", `At most ${handler.maxRows} rows can be inserted at once`);
+    }
+    const statements: D1PreparedStatement[] = [];
+    for (const raw of body.rows) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new AppError(400, "plugin_request", "Every row must be an object");
+      }
+      const values = rowValues(raw as Record<string, unknown>);
+      const keys = Object.keys(values);
+      const verb = handler.ignoreConflicts ? "INSERT OR IGNORE INTO" : "INSERT INTO";
+      statements.push(
+        c.env.DB
+          .prepare(`${verb} ${handler.table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`)
+          .bind(...keys.map((key) => values[key])),
+      );
+    }
+    if (!statements.length) throw new AppError(400, "plugin_request", "No rows supplied");
+    const results = await c.env.DB.batch(statements);
+    const inserted = results.reduce((total, result) => total + (result.meta.changes ?? 0), 0);
+    return { inserted, skipped: statements.length - inserted, rows: statements.length };
   }
 
   if (handler.operation === "update") {
