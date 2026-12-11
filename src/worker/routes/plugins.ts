@@ -121,7 +121,8 @@ export async function runD1(
     let token = raw;
     if (typeof token === "string" && token.startsWith("?:")) {
       optional = true;
-      token = token.slice(2);
+      // Keep the colon so the parameter is resolved from the request body.
+      token = token.slice(1);
     }
     let value: unknown = token;
     if (typeof token === "string" && token.startsWith(":")) {

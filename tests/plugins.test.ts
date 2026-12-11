@@ -345,12 +345,21 @@ describe("plugin D1 bulk inserts", () => {
       this.values = values;
       return this;
     }
+    async all() {
+      return { results: [] };
+    }
+    async first() {
+      return { count: 0 };
+    }
   }
 
   class FakeDb {
     statements: FakeStatement[] = [];
+    lastStatement: FakeStatement | null = null;
     prepare(sql: string) {
-      return new FakeStatement(sql);
+      const statement = new FakeStatement(sql);
+      this.lastStatement = statement;
+      return statement;
     }
     async batch(statements: FakeStatement[]) {
       this.statements.push(...statements);
@@ -425,5 +434,71 @@ describe("plugin D1 bulk inserts", () => {
         rows: [{ name: "a" }, { name: "b" }, { name: "c" }],
       }),
     ).rejects.toThrow(/At most 2 rows/);
+  });
+});
+
+describe("plugin D1 select filtering", () => {
+  class FakeStatement {
+    sql: string;
+    values: unknown[] = [];
+    constructor(sql: string) {
+      this.sql = sql;
+    }
+    bind(...values: unknown[]) {
+      this.values = values;
+      return this;
+    }
+    async all() {
+      return { results: [] };
+    }
+    async first() {
+      return { count: 0 };
+    }
+  }
+
+  class FakeDb {
+    lastStatement: FakeStatement | null = null;
+    prepare(sql: string) {
+      const statement = new FakeStatement(sql);
+      this.lastStatement = statement;
+      return statement;
+    }
+  }
+
+  const handler = {
+    type: "d1" as const,
+    operation: "select" as const,
+    table: "plg_testimonials_items",
+    columns: ["id", "name"],
+    where: { form_id: "?:form" },
+    values: {},
+    fields: [],
+    limit: 500,
+    orderBy: "",
+    searchColumns: [],
+    sortableColumns: [],
+    maxRows: 100,
+    ignoreConflicts: false,
+    allowSystemColumns: false,
+  };
+
+  const context = (db: FakeDb) => ({ env: { DB: db }, get: () => null }) as never;
+
+  it("omits an optional where clause when the value is absent", async () => {
+    const db = new FakeDb();
+    await runD1(context(db), "testimonials", handler, {});
+    expect(db.lastStatement?.sql).toBe(
+      "SELECT id, name FROM plg_testimonials_items LIMIT ? OFFSET ?",
+    );
+    expect(db.lastStatement?.values).toEqual([500, 0]);
+  });
+
+  it("binds an optional where clause when the value is present", async () => {
+    const db = new FakeDb();
+    await runD1(context(db), "testimonials", handler, { form: "contact" });
+    expect(db.lastStatement?.sql).toBe(
+      "SELECT id, name FROM plg_testimonials_items WHERE form_id = ? LIMIT ? OFFSET ?",
+    );
+    expect(db.lastStatement?.values).toEqual(["contact", 500, 0]);
   });
 });
