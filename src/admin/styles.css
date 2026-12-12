@@ -1021,6 +1021,49 @@ table.data-table {
   max-height: 420px;
 }
 
+/* Plugin list rows keep their actions pinned to the same top-right corner no
+   matter how long the description or menu line is. */
+.plugin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.plugin-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plugin-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+/* A plugin iframe admin view is rendered as a native page, not inside a card. */
+.plugin-panel-native {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 120px);
+  min-height: 520px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+@media (max-width: 640px) {
+  .plugin-row {
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .plugin-row-actions {
+    margin-left: 0;
+  }
+}
+
 @media (max-width: 900px) {
   .app-shell,
   .app-shell.is-sidebar-collapsed {

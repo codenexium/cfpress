@@ -199,6 +199,8 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
     const current = normalizePath(path);
     return all.find((item) => {
       const target = normalizePath(item.path);
+      // `/admin` is a prefix of every admin route, so match it exactly.
+      if (target === "/admin") return current === "/admin";
       return current === target || current.startsWith(`${target}/`);
     })?.label ?? "CFPress";
   }, [path, nav, systemNav, pluginNav]);
@@ -237,12 +239,12 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
             );
           })}
 
-          <div className="nav-section-label">System</div>
-          {systemNav.map((item) => {
+          {pluginNav.length > 0 ? <div className="nav-section-label">Plugins</div> : null}
+          {pluginNav.map((item) => {
             const Icon = iconFor(item.icon);
             return (
               <button
-                key={item.path}
+                key={`${item.path}-${item.label}`}
                 className={`nav-link ${isActive(item) ? "is-active" : ""}`}
                 onClick={() => navigate(item.path)}
               >
@@ -252,12 +254,12 @@ function Shell({ session, onSessionChange }: { session: SessionInfo; onSessionCh
             );
           })}
 
-          {pluginNav.length > 0 ? <div className="nav-section-label">Plugins</div> : null}
-          {pluginNav.map((item) => {
+          <div className="nav-section-label">System</div>
+          {systemNav.map((item) => {
             const Icon = iconFor(item.icon);
             return (
               <button
-                key={`${item.path}-${item.label}`}
+                key={item.path}
                 className={`nav-link ${isActive(item) ? "is-active" : ""}`}
                 onClick={() => navigate(item.path)}
               >

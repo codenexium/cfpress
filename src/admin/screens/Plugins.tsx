@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from "react";
-import { Bot, Eye, KeyRound, Plus, Power, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
+import { Bot, Eye, FileJson, KeyRound, Plus, Power, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
 import { api, apiSensitive, errorMessage } from "../api";
 import type { AiGenerationResult, PluginView } from "../types";
 import { useAsync } from "../hooks";
@@ -44,6 +44,7 @@ export function PluginsScreen() {
   const [licenseBusy, setLicenseBusy] = useState(false);
 
   const [detail, setDetail] = useState<PluginView | null>(null);
+  const [manifestTarget, setManifestTarget] = useState<PluginView | null>(null);
   const [toDelete, setToDelete] = useState<PluginView | null>(null);
   const [purge, setPurge] = useState(false);
 
@@ -198,8 +199,8 @@ export function PluginsScreen() {
           <div className="stack">
             {list.data.items.map((plugin) => (
               <Card key={plugin.id}>
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
-                  <div style={{ minWidth: 0 }}>
+                <div className="plugin-row">
+                  <div className="plugin-row-main">
                     <div className="row" style={{ gap: "0.5rem", marginBottom: "0.25rem" }}>
                       <strong style={{ fontSize: "1.02rem" }}>{plugin.name}</strong>
                       <Badge tone={statusTone(plugin.status)}>{plugin.status}</Badge>
@@ -216,7 +217,7 @@ export function PluginsScreen() {
                       </div>
                     ) : null}
                   </div>
-                  <div className="row" style={{ gap: "0.25rem", flex: "none" }}>
+                  <div className="plugin-row-actions">
                     <IconButton label={plugin.status === "active" ? "Disable" : "Enable"} onClick={() => void toggleStatus(plugin)}>
                       <Power size={15} />
                     </IconButton>
@@ -225,6 +226,9 @@ export function PluginsScreen() {
                     </IconButton>
                     <IconButton label="Details" onClick={() => setDetail(plugin)}>
                       <Eye size={15} />
+                    </IconButton>
+                    <IconButton label="Manifest" onClick={() => setManifestTarget(plugin)}>
+                      <FileJson size={15} />
                     </IconButton>
                     <IconButton
                       label="Delete"
@@ -329,9 +333,74 @@ export function PluginsScreen() {
         <p className="small muted">Verified against {`/api/v1/licenses/verify`} on the marketplace host.</p>
       </Modal>
 
-      <Modal open={Boolean(detail)} title={detail?.name ?? "Plugin"} onClose={() => setDetail(null)} wide>
-        {detail?.manifest ? (
-          <pre className="plugin-manifest-pre">{JSON.stringify(detail.manifest, null, 2)}</pre>
+      <Modal open={Boolean(detail)} title={`Plugin details · ${detail?.name ?? ""}`} onClose={() => setDetail(null)} wide>
+        {detail ? (
+          <>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+                gap: "0.75rem 1.25rem",
+                marginBottom: "1rem",
+              }}
+            >
+              <div>
+                <div className="small muted">Slug</div>
+                <div className="inline-code">{detail.slug}</div>
+              </div>
+              <div>
+                <div className="small muted">Version</div>
+                <div>v{detail.version}</div>
+              </div>
+              <div>
+                <div className="small muted">Author</div>
+                <div>{detail.author || "Unknown author"}</div>
+              </div>
+              <div>
+                <div className="small muted">Installed</div>
+                <div>{formatDate(detail.installedAt)}</div>
+              </div>
+              <div>
+                <div className="small muted">Status</div>
+                <Badge tone={statusTone(detail.status)}>{detail.status}</Badge>
+              </div>
+              <div>
+                <div className="small muted">License</div>
+                <Badge tone={statusTone(detail.licenseStatus)}>{detail.licenseStatus}</Badge>
+              </div>
+              <div>
+                <div className="small muted">Admin view</div>
+                <div>{detail.manifest?.adminView?.type ?? "none"}</div>
+              </div>
+              <div>
+                <div className="small muted">Shortcodes</div>
+                <div>{detail.manifest?.shortcodes?.length ?? 0}</div>
+              </div>
+            </div>
+            <p style={{ fontSize: "0.88rem" }}>{detail.description}</p>
+            {detail.manifest?.sidebarMenu?.length ? (
+              <p className="small muted" style={{ marginTop: "0.35rem" }}>
+                Sidebar menu: {detail.manifest.sidebarMenu.map((item) => item.label).join(", ")}
+              </p>
+            ) : null}
+            <h3 style={{ fontSize: "0.92rem", margin: "1rem 0 0.5rem" }}>Manifest</h3>
+            {detail.manifest ? (
+              <pre className="plugin-manifest-pre">{JSON.stringify(detail.manifest, null, 2)}</pre>
+            ) : (
+              <p className="muted small">No manifest stored.</p>
+            )}
+          </>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(manifestTarget)}
+        title={`Manifest · ${manifestTarget?.slug ?? ""}`}
+        onClose={() => setManifestTarget(null)}
+        wide
+      >
+        {manifestTarget?.manifest ? (
+          <pre className="plugin-manifest-pre">{JSON.stringify(manifestTarget.manifest, null, 2)}</pre>
         ) : (
           <p className="muted small">No manifest stored.</p>
         )}
