@@ -24,6 +24,35 @@ describe("tags grammar", () => {
     expect(tags[0]).toEqual(expect.objectContaining({ kind: "plugin", key: "testimonials.list" }));
   });
 
+  it("parses plugin shortcode attributes", () => {
+    const tags = parseTags(
+      '{{plugin:whatsapp-pro/whatsapp-button label="Chat with us" agent="sales" data-note=\'09:30\'}}',
+    );
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toEqual(
+      expect.objectContaining({
+        kind: "plugin",
+        key: "whatsapp-pro/whatsapp-button",
+        attrs: { label: "Chat with us", agent: "sales", "data-note": "09:30" },
+      }),
+    );
+  });
+
+  it("allows punctuation and colons inside attribute values", () => {
+    const tags = parseTags('{{plugin:x/y message="Hi: we reply 09:00–18:00"}}');
+    expect(tags[0]?.key).toBe("x/y");
+    expect(tags[0]?.attrs?.message).toBe("Hi: we reply 09:00–18:00");
+  });
+
+  it("rejects attributes on non-plugin tags", () => {
+    expect(() => parseTags('{{component:hero label="Nope"}}')).toThrow(TagSyntaxError);
+  });
+
+  it("rejects malformed plugin attributes", () => {
+    expect(() => parseTags("{{plugin:x/y label=}}")).toThrow(TagSyntaxError);
+    expect(() => parseTags('{{plugin:x/y label="unterminated}}')).toThrow(TagSyntaxError);
+  });
+
   it("parses business tags with safe keys", () => {
     const tags = parseTags("{{business.name}} {{business.tagline}}");
     expect(tags).toHaveLength(2);

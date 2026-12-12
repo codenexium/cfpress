@@ -380,6 +380,10 @@ export const pluginEndpointSchema = z.object({
   path: z.string().regex(/^\/[a-z0-9/_:-]*$/),
   auth: z.enum(["public", "admin"]).default("public"),
   turnstile: z.boolean().default(false),
+  // Reject requests whose Origin/Referer names another site. Same-origin
+  // requests with neither header are still allowed; the endpoint rate limit
+  // remains the backstop.
+  sameOrigin: z.boolean().optional(),
   handler: z
     .discriminatedUnion("type", [
       z.object({
@@ -407,6 +411,10 @@ export const pluginEndpointSchema = z.object({
         // Import/restore endpoints may need to preserve primary keys and
         // timestamps. This is only allowed for admin endpoints.
         allowSystemColumns: z.boolean().default(false),
+        // Optional retention policy for append-only tables (analytics, logs).
+        // After an insert, rows older than this many days are removed.
+        pruneAfterDays: z.coerce.number().int().min(0).max(3650).optional(),
+        pruneColumn: z.string().max(40).optional(),
       }),
       z.object({
         type: z.literal("kv"),

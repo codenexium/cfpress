@@ -97,6 +97,22 @@ Format in page/component HTML: `{{plugin:<slug>/<shortcode-name>}}`.
 
 Example: `{{plugin:testimonials/list}}`
 
+Plugin tags may carry `name="value"` attributes after the key. Attribute values
+may contain spaces or punctuation; quotes are optional for single-word values.
+
+```html
+{{plugin:whatsapp-pro/whatsapp-button label="Chat with us" style="pill" agent="sales"}}
+```
+
+Shortcode `html` can read them with:
+
+- `{{plugin.attrs}}` — the complete map as JSON, escaped for an attribute.
+- `{{plugin.attr.label}}` — one value, escaped for an attribute.
+- `{{plugin.arg}}` — the existing colon argument (`{{plugin:slug/name:arg}}`).
+
+Nested tags inside an attribute value are not supported. Attribute values are
+capped at 500 characters and 20 attributes per tag.
+
 The shortcode resolver:
 1. Loads active plugins from DB.
 2. Finds plugin by slug.
@@ -106,6 +122,21 @@ The shortcode resolver:
 ## Endpoints
 
 Auth modes are `public` (anyone) and `admin` (active owner session + CSRF). There is no per-customer identity in the declarative runtime.
+
+Set `"sameOrigin": true` on an endpoint to reject requests whose `Origin` or
+`Referer` names a different site. Same-origin requests that send neither header
+are still allowed, and the endpoint rate limit applies as usual. This is useful
+for public beacon endpoints that should not be callable from other domains.
+
+```json
+{
+  "method": "POST",
+  "path": "/track",
+  "auth": "public",
+  "sameOrigin": true,
+  "handler": { "type": "d1", "operation": "insert", "table": "plg_example_events", "fields": ["event_date"] }
+}
+```
 
 Handlers (simplified):
 
@@ -147,6 +178,26 @@ Handlers (simplified):
 - `rows` is capped at `maxRows` (default 100, max 500). The whole batch is one statement round trip, so imports are far cheaper than one request per row.
 - `ignoreConflicts` uses `INSERT OR IGNORE`: rows that collide with an existing `UNIQUE` value are skipped. The response reports `{ inserted, skipped, rows }`.
 - `allowSystemColumns` makes `id`, `created_at`, and `updated_at` writable so imports and restores can preserve identity and dates. It requires `auth: "admin"` and is refused at install time otherwise.
+
+### D1 retention pruning
+
+Append-only tables can declare a retention window. After each single-row
+`insert`, rows older than the window are deleted. Both fields are required
+together:
+
+```json
+{
+  "type": "d1",
+  "operation": "insert",
+  "table": "plg_example_events",
+  "fields": ["event_date", "created_at"],
+  "pruneAfterDays": 90,
+  "pruneColumn": "created_at"
+}
+```
+
+The prune column must be an identifier. Pruning runs on the same request as the
+insert, so keep an index on the prune column.
 
 ### KV
 
@@ -244,7 +295,15 @@ The Worker verifies on install and daily via Cron. Invalid/expired licenses disa
 
 ## Asset Serving
 
-Assets (images, CSS, JS) are uploaded with the plugin ZIP and stored in KV under `/api/plugins/<slug>/assets/*`. Served publicly with immutable cache headers.
+Assets (images, CSS, JS) are uploaded with the plugin ZIP and stored in KV.
+
+- Admin UI files under `admin/` are served at `/_cfpress/plugin-admin/<slug>/<path>`.
+- All other files are served at `/_cfpress/plugin-assets/<slug>/<path>`.
+
+Both routes use a short `Cache-Control: public, max-age=300` (admin HTML is
+`no-cache`) because reinstalling or upgrading a plugin rewrites the same KV
+keys. Version-bump the file URL inside your shortcode when you need an
+immediate refresh.
 
 ## Lifecycle
 
@@ -252,3 +311,9 @@ Assets (images, CSS, JS) are uploaded with the plugin ZIP and stored in KV under
 2. **Enable/Disable**: Toggle `status` in `plugins` table (`active`/`disabled`).
 3. **Update**: Re-run `schemaSql` (additive only) → update `version` and `manifest_json`.
 4. **Uninstall**: Set `status = 'uninstalled'`. Data tables **retained** unless `purge=true` passed.
+
+Installing, upgrading, enabling/disabling, or uninstalling a plugin bumps the
+`published_version` of every published page and blog post. Plugin shortcodes
+are expanded when a page is compiled into the KV page cache, so this forces
+the next request to re-render with the current manifest instead of serving
+stale compiled HTML.

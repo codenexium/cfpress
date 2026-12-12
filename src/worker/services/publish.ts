@@ -138,6 +138,24 @@ export async function rebuildFeeds(env: Env, origin: string): Promise<void> {
   await Promise.all([rebuildSitemap(env, origin), rebuildRss(env, origin)]);
 }
 
+/**
+ * Published pages and posts are compiled into KV under a versioned cache key.
+ * Plugin shortcodes are expanded during that compile, so installing, upgrading,
+ * enabling, or removing a plugin changes output that is already cached. Bumping
+ * the published version points readers at a fresh cache key; the next request
+ * re-renders the page with the current plugin manifests.
+ */
+export async function invalidatePublishedContent(env: Env): Promise<void> {
+  await run(
+    env.DB,
+    "UPDATE pages SET published_version = published_version + 1 WHERE status = 'published'",
+  );
+  await run(
+    env.DB,
+    "UPDATE blog_posts SET published_version = published_version + 1 WHERE status = 'published'",
+  );
+}
+
 export interface PublicResult {
   html: string;
   status: number;

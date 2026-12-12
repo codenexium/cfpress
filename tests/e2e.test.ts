@@ -194,6 +194,148 @@ describe("CFPress E2E integration", () => {
     expect(await argRenderRes.text()).toContain("<span class='cf-test-arg'>newsletter</span>");
   });
 
+  it("reinstalling a plugin refreshes already-published pages", async () => {
+    const manifest = (html: string) => ({
+      slug: "refresh-plugin",
+      name: "Refresh Plugin",
+      version: "1.0.0",
+      author: "Test",
+      description: "Shortcode output changes between installs",
+      shortcodes: [{ name: "badge", html, css: "", js: "" }],
+    });
+
+    const install = (html: string) =>
+      SELF.fetch("http://localhost/api/admin/plugins/install", {
+        method: "POST",
+        headers: authHeaders(csrfToken, sessionCookie),
+        body: JSON.stringify({ manifest: manifest(html) }),
+      });
+
+    expect((await install("<span class='badge'>Version one</span>")).status).toBe(201);
+
+    const createRes = await SELF.fetch("http://localhost/api/admin/pages", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        title: "Refresh Page",
+        slug: "refresh-page",
+        path: "/refresh-page",
+        html: "{{plugin:refresh-plugin/badge}}",
+        status: "draft",
+      }),
+    });
+    const pageId = (await createRes.json()).data.page.id;
+    await SELF.fetch(`http://localhost/api/admin/pages/${pageId}/publish`, {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+
+    // First publish compiled version one into the KV page cache.
+    expect(await (await SELF.fetch("http://localhost/refresh-page")).text()).toContain("Version one");
+
+    // Reinstalling the same slug/version rewrites the shortcode. The published
+    // page must re-render instead of serving the stale compiled HTML.
+    expect((await install("<span class='badge'>Version two</span>")).status).toBe(201);
+    const refreshed = await (await SELF.fetch("http://localhost/refresh-page")).text();
+    expect(refreshed).toContain("Version two");
+    expect(refreshed).not.toContain("Version one");
+  });
+
+  it("renders plugin shortcode attributes and keeps message tokens for the widget", async () => {
+    const manifest = {
+      slug: "attr-plugin",
+      name: "Attribute Plugin",
+      version: "1.0.0",
+      author: "Test",
+      description: "Reads shortcode attributes",
+      shortcodes: [
+        {
+          name: "cta",
+          html:
+            "<span class=\"cta\" data-attrs=\"{{plugin.attrs}}\" data-label=\"{{plugin.attr.label}}\">{{plugin.attr.label}}</span>",
+          css: "",
+          js: "",
+        },
+      ],
+    };
+
+    const installRes = await SELF.fetch("http://localhost/api/admin/plugins/install", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ manifest }),
+    });
+    expect(installRes.status).toBe(201);
+
+    const pageRes = await SELF.fetch("http://localhost/api/admin/pages", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({
+        title: "Attribute Page",
+        slug: "attribute-page",
+        path: "/attribute-page",
+        html: '{{plugin:attr-plugin/cta label="Chat now" message="Hi there"}}',
+        status: "draft",
+      }),
+    });
+    expect(pageRes.status).toBe(201);
+    const pageId = (await pageRes.json()).data.page.id;
+    await SELF.fetch(`http://localhost/api/admin/pages/${pageId}/publish`, {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+    });
+
+    const renderRes = await SELF.fetch("http://localhost/attribute-page");
+    expect(renderRes.status).toBe(200);
+    const html = await renderRes.text();
+    expect(html).not.toContain("{{plugin.attrs}}");
+    expect(html).not.toContain("{{plugin.attr.label}}");
+    expect(html).toContain("Chat now");
+    // The JSON map is emitted with encoded opening braces so the tag parser
+    // does not try to expand anything inside attribute values.
+    expect(html).toContain("&#123;");
+    expect(html).toContain("Hi there");
+  });
+
+  it("rejects cross-origin requests on sameOrigin endpoints", async () => {
+    const manifest = {
+      slug: "origin-guard",
+      name: "Origin Guard",
+      version: "1.0.0",
+      author: "Test",
+      description: "Same-origin only",
+      endpoints: [
+        {
+          method: "POST",
+          path: "/ping",
+          auth: "public",
+          sameOrigin: true,
+          handler: { type: "kv", operation: "put", key: "ping" },
+        },
+      ],
+    };
+
+    const installRes = await SELF.fetch("http://localhost/api/admin/plugins/install", {
+      method: "POST",
+      headers: authHeaders(csrfToken, sessionCookie),
+      body: JSON.stringify({ manifest }),
+    });
+    expect(installRes.status).toBe(201);
+
+    const crossOrigin = await SELF.fetch("http://localhost/api/plugins/origin-guard/ping", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+      body: JSON.stringify({ ok: true }),
+    });
+    expect(crossOrigin.status).toBe(403);
+
+    const sameOrigin = await SELF.fetch("http://localhost/api/plugins/origin-guard/ping", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://localhost" },
+      body: JSON.stringify({ ok: true }),
+    });
+    expect(sameOrigin.status).toBe(200);
+  });
+
   it("D1 endpoint enforces the manifest write field allowlist", async () => {
     const manifest = {
       slug: "field-guard",

@@ -437,6 +437,74 @@ describe("plugin D1 bulk inserts", () => {
   });
 });
 
+describe("plugin D1 retention pruning", () => {
+  class FakeStatement {
+    sql: string;
+    values: unknown[] = [];
+    constructor(sql: string) {
+      this.sql = sql;
+    }
+    bind(...values: unknown[]) {
+      this.values = values;
+      return this;
+    }
+    async run() {
+      return { meta: { last_row_id: 1, changes: 1 } };
+    }
+  }
+
+  class FakeDb {
+    statements: FakeStatement[] = [];
+    prepare(sql: string) {
+      const statement = new FakeStatement(sql);
+      this.statements.push(statement);
+      return statement;
+    }
+  }
+
+  const handler = {
+    type: "d1" as const,
+    operation: "insert" as const,
+    table: "plg_testimonials_events",
+    columns: [],
+    where: {},
+    values: {},
+    fields: ["event_date"],
+    limit: 1,
+    orderBy: "",
+    searchColumns: [],
+    sortableColumns: [],
+    maxRows: 100,
+    ignoreConflicts: false,
+    allowSystemColumns: false,
+    pruneAfterDays: 90,
+    pruneColumn: "created_at",
+  };
+
+  const context = (db: FakeDb) => ({ env: { DB: db }, get: () => null }) as never;
+
+  it("deletes rows older than the retention window after an insert", async () => {
+    const db = new FakeDb();
+    const result = await runD1(context(db), "testimonials", handler, { event_date: "2026-01-01" });
+    expect(result).toEqual({ inserted: true, id: 1 });
+    expect(db.statements).toHaveLength(2);
+    expect(db.statements[0]?.sql).toContain("INSERT INTO plg_testimonials_events");
+    expect(db.statements[1]?.sql).toBe("DELETE FROM plg_testimonials_events WHERE created_at < ?");
+    expect(typeof db.statements[1]?.values[0]).toBe("number");
+  });
+
+  it("skips pruning when no retention window is configured", async () => {
+    const db = new FakeDb();
+    await runD1(
+      context(db),
+      "testimonials",
+      { ...handler, pruneAfterDays: 0, pruneColumn: "" },
+      { event_date: "2026-01-01" },
+    );
+    expect(db.statements).toHaveLength(1);
+  });
+});
+
 describe("plugin D1 select filtering", () => {
   class FakeStatement {
     sql: string;

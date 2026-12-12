@@ -7,6 +7,7 @@ import { all, first, now, run } from "../db/client";
 import { randomId } from "../lib/crypto";
 import { siteUrl } from "./settings";
 import { decryptSecret } from "../lib/crypto";
+import { invalidatePublishedContent } from "./publish";
 
 const FORBIDDEN_SQL = /\b(?:DROP|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX|TRIGGER|VIEW|WITH|INSERT|UPDATE|DELETE|REPLACE|SELECT)\b/i;
 const ALLOWED_STATEMENT = /^(?:CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS|ALTER\s+TABLE\s+\S+\s+ADD\s+COLUMN)\b/i;
@@ -135,6 +136,17 @@ export function validatePlugin(manifestInput: unknown): ValidatedPlugin {
       if (endpoint.handler.orderBy && !/^[a-z][a-z0-9_]*(?:\s+(?:ASC|DESC))?$/i.test(endpoint.handler.orderBy)) {
         throw new AppError(400, "plugin_sql_rejected", "Invalid plugin orderBy");
       }
+      const pruneColumn = endpoint.handler.pruneColumn ?? "";
+      const pruneAfterDays = endpoint.handler.pruneAfterDays ?? 0;
+      if (pruneColumn && !IDENTIFIER.test(pruneColumn)) {
+        throw new AppError(400, "plugin_sql_rejected", `Invalid plugin prune column: ${pruneColumn}`);
+      }
+      if (pruneAfterDays > 0 && !pruneColumn) {
+        throw new AppError(400, "plugin_sql_rejected", "pruneAfterDays requires pruneColumn");
+      }
+      if (pruneColumn && pruneAfterDays < 1) {
+        throw new AppError(400, "plugin_sql_rejected", "pruneColumn requires pruneAfterDays");
+      }
     }
   }
 
@@ -223,6 +235,10 @@ export async function installPlugin(
     existing ? timestamp : timestamp,
     timestamp,
   );
+
+  // Plugin shortcodes are compiled into published pages, so a new or upgraded
+  // manifest must invalidate the compiled page cache.
+  await invalidatePublishedContent(env);
 
   return { id, slug: manifest.slug, version: manifest.version, licenseStatus: license.status };
 }

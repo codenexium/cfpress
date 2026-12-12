@@ -19,6 +19,7 @@ import {
   validatePlugin,
   verifyLicense,
 } from "../services/plugins";
+import { invalidatePublishedContent } from "../services/publish";
 import { sendEmail } from "../services/email";
 import { completePrompt } from "../services/ai";
 
@@ -214,6 +215,17 @@ export async function runD1(
         `INSERT INTO ${handler.table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`,
         ...keys.map((key) => values[key]),
       );
+      // Append-only tables (analytics, logs) can declare a retention window.
+      // Pruning on write keeps the table bounded without a separate cron.
+      const pruneColumn = handler.pruneColumn ?? "";
+      const pruneAfterDays = handler.pruneAfterDays ?? 0;
+      if (pruneColumn && pruneAfterDays > 0) {
+        await run(
+          c.env.DB,
+          `DELETE FROM ${handler.table} WHERE ${pruneColumn} < ?`,
+          now() - pruneAfterDays * 24 * 60 * 60 * 1000,
+        );
+      }
       return { inserted: true, id: result.meta.last_row_id };
     }
 
@@ -321,6 +333,22 @@ async function executeEndpoint(c: Context<AppEnv>, slug: string, path: string): 
   }
   if (!matched) throw new AppError(404, "plugin_endpoint_not_found", "Plugin endpoint not found");
   const { endpoint, params } = matched;
+
+  if (endpoint.sameOrigin) {
+    const expectedOrigin = new URL(c.req.url).origin;
+    const source = c.req.header("origin") || c.req.header("referer") || "";
+    if (source) {
+      let actualOrigin = "";
+      try {
+        actualOrigin = new URL(source).origin;
+      } catch {
+        throw new AppError(403, "forbidden_origin", "The request origin could not be verified");
+      }
+      if (actualOrigin !== expectedOrigin) {
+        throw new AppError(403, "forbidden_origin", "This endpoint only accepts same-origin requests");
+      }
+    }
+  }
 
   if (endpoint.auth === "admin" || endpoint.handler.type === "ai") await requirePluginAdmin(c);
 
@@ -606,6 +634,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       throw new AppError(400, "invalid_status", "Status must be active or disabled");
     }
     await run(c.env.DB, "UPDATE plugins SET status = ?, updated_at = ? WHERE slug = ?", body.status, now(), c.req.param("slug"));
+    await invalidatePublishedContent(c.env);
     return ok(c, { status: body.status });
   });
 
@@ -639,6 +668,7 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       }
     }
     await run(c.env.DB, "DELETE FROM plugins WHERE slug = ?", slug);
+    await invalidatePublishedContent(c.env);
     await logActivity(c.env, {
       actorId: c.get("user")?.id ?? null,
       actorEmail: c.get("user")?.email ?? "system",
@@ -678,11 +708,12 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       status: 200,
       headers: {
         "Content-Type": contentType,
-        // The admin HTML document must not be cached immutably: reinstalling a
-        // plugin rewrites this KV entry under the same URL. Other admin assets
-        // (js/css) are safe to cache long-term.
+        // Reinstalling or upgrading a plugin rewrites these KV entries under the
+        // same URL, so they must not be cached immutably. The HTML document is
+        // always revalidated; other admin assets use a short TTL so a fixed
+        // plugin propagates without waiting for a versioned URL.
         "Cache-Control":
-          contentType === "text/html" ? "no-cache" : "public, max-age=31536000, immutable",
+          contentType === "text/html" ? "no-cache" : "public, max-age=300",
       },
     });
   });
@@ -707,7 +738,13 @@ export function registerPluginRoutes(app: Hono<AppEnv>): void {
       : "application/octet-stream";
     return new Response(value as unknown as BodyInit, {
       status: 200,
-      headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=31536000, immutable" },
+      headers: {
+        "Content-Type": contentType,
+        // Plugin assets are replaced in place when a plugin is reinstalled or
+        // upgraded (same URL), so they cannot be immutable. A short TTL keeps
+        // updates propagating while still absorbing repeat page views.
+        "Cache-Control": "public, max-age=300",
+      },
     });
   });
 

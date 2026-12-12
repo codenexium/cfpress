@@ -284,7 +284,13 @@ async function renderBlogPostEmbed(env: Env, post: BlogPostRow, options: { origi
 function findPluginShortcode(
   plugins: PluginManifestView[],
   key: string,
-): { plugin: PluginManifestView; shortcode: PluginManifestView["shortcodes"][number]; arg: string } | null {
+  attrs: Readonly<Record<string, string>> = {},
+): {
+  plugin: PluginManifestView;
+  shortcode: PluginManifestView["shortcodes"][number];
+  arg: string;
+  attrs: Readonly<Record<string, string>>;
+} | null {
   const slash = key.indexOf("/");
   const slugPart = slash === -1 ? key : key.slice(0, slash);
   const rest = slash === -1 ? "" : key.slice(slash + 1);
@@ -296,7 +302,7 @@ function findPluginShortcode(
   const shortcode = shortcodePart
     ? plugin.shortcodes.find((candidate) => candidate.name === shortcodePart)
     : plugin.shortcodes[0];
-  return shortcode ? { plugin, shortcode, arg } : null;
+  return shortcode ? { plugin, shortcode, arg, attrs } : null;
 }
 
 async function resolveTags(state: RenderState, html: string, depth = 0): Promise<string> {
@@ -357,7 +363,7 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         output += serializeBusinessValue(lookupBusiness(profile, tag.key));
         break;
       case "plugin": {
-        const match = findPluginShortcode(state.plugins, tag.key);
+        const match = findPluginShortcode(state.plugins, tag.key, tag.attrs);
         if (!match) {
           if (state.strict) throw new RenderError(`Missing plugin shortcode: ${tag.key}`);
           output += `<!-- missing plugin shortcode: ${escapeHtml(tag.key)} -->`;
@@ -367,9 +373,24 @@ async function resolveTags(state: RenderState, html: string, depth = 0): Promise
         if (match.shortcode.js) state.scripts.push(match.shortcode.js);
         // `{{plugin.arg}}` carries the optional per-form argument, e.g.
         // `{{plugin:cn-form/form:newsletter}}` → "newsletter". Empty when omitted.
+        // `{{plugin.attrs}}` is the attribute map as escaped JSON, and
+        // `{{plugin.attr.name}}` resolves a single attribute. All three are
+        // escaped for attribute context; a single pass keeps a value that
+        // contains another token from being expanded twice.
+        //
+        // Opening braces are encoded as entities so a mustache token inside an
+        // attribute value (for example a WhatsApp message template like
+        // `{{page.title}}`) survives this pass for the browser-side plugin to
+        // resolve, instead of being expanded or rejected by the tag parser.
+        const encodeBraces = (value: string): string => value.replace(/\{/g, "&#123;");
+        const attrsJson = JSON.stringify(match.attrs ?? {});
         const shortcodeHtml = match.shortcode.html.replace(
-          /\{\{\s*plugin\.arg\s*\}\}/g,
-          escapeAttribute(match.arg),
+          /\{\{\s*plugin\.(arg|attrs|attr\.([a-zA-Z0-9_-]+))\s*\}\}/g,
+          (_token, kind: string, attributeName: string) => {
+            if (kind === "arg") return escapeAttribute(match.arg);
+            if (kind === "attrs") return encodeBraces(escapeAttribute(attrsJson));
+            return encodeBraces(escapeAttribute(match.attrs?.[attributeName] ?? ""));
+          },
         );
         output += await resolveTags(state, shortcodeHtml, depth + 1);
         break;
